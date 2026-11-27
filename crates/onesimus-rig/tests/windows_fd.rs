@@ -334,33 +334,58 @@ fn a_unc_path_through_the_windows_fd() {
 
 /// A whole drive (`File = C:/`) with the big system and tool trees excluded (the VM's C: holds 90 GB): the walk
 /// meets junctions, locked system files and `System Volume Information`.
-/// `ONESIMUS_WINDOWS_DRIVE_BACKUP=0` runs only the estimate.
+///
+/// - `ONESIMUS_WINDOWS_DRIVE_BACKUP=0` runs only the estimate.
+/// - `ONESIMUS_WINDOWS_DRIVE=D` backs up `D:/` instead, without excludes.
+/// - `ONESIMUS_WINDOWS_SD=<address>` with `ONESIMUS_WINDOWS_SD_PASSWORD_FILE=<file>` writes to that Storage
+///   Daemon (device and media type `ONESIMUS_WINDOWS_SD_DEVICE`, default `H340File2`) instead of the rig SD,
+///   whose volumes lie below `/tmp` (a tmpfs on the workstation); the SD needs a Director `bareos-dir` with
+///   that password and reaches the passive client itself.
+/// - `ONESIMUS_WINDOWS_DRIVE_HOURS` is the longest wait for the backup (default 3).
 #[test]
 #[ignore = "needs a running ofd.exe on a Windows host (ONESIMUS_WINDOWS_FD)"]
 fn a_whole_drive_through_the_windows_fd() {
     let Some(host) = std::env::var_os("ONESIMUS_WINDOWS_FD").and_then(|h| h.into_string().ok()) else {
         panic!("ONESIMUS_WINDOWS_FD is not set");
     };
+    let env = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+    let drive = env("ONESIMUS_WINDOWS_DRIVE").unwrap_or_else(|| "C".into()).to_ascii_uppercase();
     onesimus_rig::build_workspace_binaries().unwrap_or_else(|e| panic!("{e}"));
     eprintln!("deploy:\n{}", vm(&host, "deploy.ps1"));
     eprintln!("prep:\n{}", vm(&host, "prep.ps1"));
     let mut options = RigOptions::new(40191);
     options.start_fd = false;
+    let fileset = if drive == "C" {
+        "FileSet {\n  Name = VSet\n  Include {\n    Options {\n      Signature = MD5\n      Compression = GZIP\n      fstype = ntfs\n    }\n    File = C:/\n  }\n  Exclude {\n    File = C:/Windows\n    File = \"C:/Program Files\"\n    File = \"C:/Program Files (x86)\"\n    File = C:/ProgramData\n    File = C:/Qt\n    File = C:/msys64\n    File = C:/vcpkg\n    File = C:/cmake\n    File = C:/Strawberry\n    File = C:/ESD\n    File = \"C:/$WINDOWS.~BT\"\n    File = C:/forgejo-runner\n    File = C:/v\n    File = C:/tmp\n  }\n}\n".to_string()
+    } else {
+        format!("FileSet {{\n  Name = VSet\n  Include {{\n    Options {{\n      Signature = MD5\n      Compression = GZIP\n      fstype = ntfs\n    }}\n    File = {drive}:/\n  }}\n}}\n")
+    };
     options.extra_director = vec![
         ("client/vfd.conf".into(), format!("Client {{\n  Name = vfd\n  Address = {host}\n  FD Port = 19102\n  Password = \"vfd-pw\"\n  Passive = yes\n}}\n")),
-        ("fileset/VSet.conf".into(), "FileSet {\n  Name = VSet\n  Include {\n    Options {\n      Signature = MD5\n      Compression = GZIP\n      fstype = ntfs\n    }\n    File = C:/\n  }\n  Exclude {\n    File = C:/Windows\n    File = \"C:/Program Files\"\n    File = \"C:/Program Files (x86)\"\n    File = C:/ProgramData\n    File = C:/Qt\n    File = C:/msys64\n    File = C:/vcpkg\n    File = C:/cmake\n    File = C:/Strawberry\n    File = C:/ESD\n    File = \"C:/$WINDOWS.~BT\"\n    File = C:/forgejo-runner\n    File = C:/v\n    File = C:/tmp\n  }\n}\n".to_string()),
+        ("fileset/VSet.conf".into(), fileset),
     ];
+    if let Some(sd) = env("ONESIMUS_WINDOWS_SD") {
+        let file = env("ONESIMUS_WINDOWS_SD_PASSWORD_FILE").unwrap_or_else(|| panic!("ONESIMUS_WINDOWS_SD_PASSWORD_FILE is not set"));
+        let password = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}")).trim().to_string();
+        let device = env("ONESIMUS_WINDOWS_SD_DEVICE").unwrap_or_else(|| "H340File2".into());
+        options.extra_director.push(("storage/vsd.conf".into(), format!("Storage {{\n  Name = vsd\n  Address = {sd}\n  \
+            SD Port = 9103\n  Password = \"{password}\"\n  Device = {device}\n  Media Type = {device}\n  Maximum Concurrent Jobs = 1\n}}\n")));
+    }
+    let hours: u64 = env("ONESIMUS_WINDOWS_DRIVE_HOURS").and_then(|h| h.parse().ok()).unwrap_or(3);
     let rig = Rig::start(options).unwrap_or_else(|e| panic!("Gerüst startet nicht: {e}"));
     let started = std::time::Instant::now();
-    let estimate = rig.command("estimate job=VBackup level=Full").unwrap_or_else(|e| panic!("{e}"));
+    // the walk of a whole drive takes longer than the default console wait of 60 s
+    let estimate = rig.console().and_then(|mut c| c.command("estimate job=VBackup level=Full", Duration::from_secs(1800)))
+        .unwrap_or_else(|e| panic!("{e}"));
     eprintln!("estimate in {:?}:\n{estimate}", started.elapsed());
     if std::env::var("ONESIMUS_WINDOWS_DRIVE_BACKUP").as_deref() == Ok("0") {
         let _ = vm(&host, "stop.ps1");
         return;
     }
     let backup = rig.run_job("VBackup").unwrap_or_else(|e| panic!("{e}"));
-    let row = rig.wait_job(backup, Duration::from_secs(3 * 3600)).unwrap_or_else(|e| panic!("{e}"));
+    let row = rig.wait_job(backup, Duration::from_secs(hours * 3600)).unwrap_or_else(|e| panic!("{e}"));
     let log = rig.job_log(backup);
     eprintln!("backup in {:?}: {row:?}\n{log}", started.elapsed());
     let _ = vm(&host, "stop.ps1");
+    assert!(matches!(row.status, 'T' | 'W'), "{row:?}\n{log}");
 }
