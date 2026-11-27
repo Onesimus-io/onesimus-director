@@ -1089,6 +1089,11 @@ mod tests {
         assert!(sent.iter().any(|m| m.contains("Fatal error: Record header scan error: bogus")), "{sent:?}");
     }
 
+    /// The Unix decomposition of a BackupRead stream (only BACKUP_DATA is
+    /// written). On Windows the stream goes to the real `BackupWrite`, which
+    /// refuses this made-up security stream (ERROR_ACCESS_DENIED); that path
+    /// is measured with real streams in `onesimus-rig/tests/windows_fd.rs`.
+    #[cfg(unix)]
     #[test]
     fn win32_decomposition() {
         let tmp = std::env::temp_dir().join(format!("ofd-w32-{}", std::process::id()));

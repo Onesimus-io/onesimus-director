@@ -9,6 +9,10 @@ $env:OPENSSL_NO_VENDOR = '1'
 $env:CARGO_TARGET_DIR = 'D:\odir-test\target'
 $env:PATH = "$env:USERPROFILE\.cargo\bin;D:\onesimus-ci\openssl\bin;" + $env:PATH
 $env:ONESIMUS_WIN_TRUST = 'D:\odir-test\trust'
+# a process started through WMI may get a TEMP it cannot write; the tests' scratch files go here
+New-Item -ItemType Directory -Force D:\odir-test\tmp | Out-Null
+$env:TEMP = 'D:\odir-test\tmp'
+$env:TMP = 'D:\odir-test\tmp'
 & "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\Launch-VsDevShell.ps1" -VsInstallationPath "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools" -Arch amd64 -SkipAutomaticLocation | Out-Null
 Remove-Item D:\odir-test\test.done -ErrorAction SilentlyContinue
 $filter = (Get-Content D:\odir-test\test-filter.txt -Raw).Trim()

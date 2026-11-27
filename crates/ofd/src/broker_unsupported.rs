@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use crate::plugin::PluginError;
 
-/// The error text when a plugin needs a broker.
-pub const UNSUPPORTED: &str = "native plugin brokers are not supported on this platform";
+/// The error text when a plugin needs a broker (the one text, [`crate::plugin::BROKER_UNSUPPORTED`]).
+pub const UNSUPPORTED: &str = crate::plugin::BROKER_UNSUPPORTED;
 
 /// A running broker; there is none on this platform.
 #[derive(Debug)]

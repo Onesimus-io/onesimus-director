@@ -290,9 +290,10 @@ pub fn restore_acl(fname: &[u8], filetype: i32, stream: i32, content: &[u8]) -> 
     Exit::Ok
 }
 
-/// parse_acl_streams() without ACL support (macOS, Windows before W2):
-/// every ACL stream is incompatible, with the message of Bareos for an
-/// unknown stream.
+/// parse_acl_streams() without POSIX ACL support (macOS; Windows, whose
+/// ACLs travel in the BackupRead data, `STREAM_WIN32_DATA`): every POSIX
+/// ACL stream (e.g. of a Linux backup) is incompatible, with the message of
+/// Bareos for an unknown stream.
 #[cfg(any(target_vendor = "apple", windows))]
 pub fn restore_acl(fname: &[u8], _filetype: i32, stream: i32, _content: &[u8]) -> Exit {
     let name = String::from_utf8_lossy(fname);

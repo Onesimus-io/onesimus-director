@@ -264,7 +264,7 @@ fn spawn_userns(_file: &File, _name: &str, _args: &[String], _ns: &UserNs) -> st
 /// `PR_SET_PDEATHSIG`, `fexecve`, namespaces).
 #[cfg(not(target_os = "linux"))]
 fn unsupported() -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::Unsupported, "native plugin brokers are not supported on this platform")
+    std::io::Error::new(std::io::ErrorKind::Unsupported, crate::plugin::BROKER_UNSUPPORTED)
 }
 
 /// For `ofd --check-plugin`: every native part the verified manifest lists

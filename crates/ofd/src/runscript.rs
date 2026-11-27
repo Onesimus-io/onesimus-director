@@ -239,9 +239,18 @@ mod tests {
         let s = parse_runscript("Run OnSuccess=1 OnFailure=0 AbortOnError=1 When=2 Command=/bin/echo\x01hi\x01%j").unwrap();
         assert!(s.on_success && !s.on_failure && s.fail_on_error);
         assert_eq!((s.when, s.command.as_str()), (SCRIPT_BEFORE, "/bin/echo hi %j"));
-        let (out, st) = run_program("/bin/echo hello").unwrap();
-        assert_eq!((out.as_str(), st), ("hello\n", 0));
-        assert_eq!(run_program("/bin/false").unwrap().1, 1);
+        #[cfg(unix)]
+        {
+            let (out, st) = run_program("/bin/echo hello").unwrap();
+            assert_eq!((out.as_str(), st), ("hello\n", 0));
+            assert_eq!(run_program("/bin/false").unwrap().1, 1);
+        }
+        #[cfg(windows)]
+        {
+            let (out, st) = run_program("cmd /c echo hello").unwrap();
+            assert_eq!((out.as_str(), st), ("hello\r\n", 0));
+            assert_eq!(run_program("cmd /c exit 1").unwrap().1, 1);
+        }
     }
 
     #[test]

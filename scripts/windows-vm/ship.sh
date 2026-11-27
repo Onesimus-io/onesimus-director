@@ -8,7 +8,7 @@ HOST=${ONESIMUS_WINDOWS_FD:?set ONESIMUS_WINDOWS_FD to the address of the Window
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/../.."
 S=${TMPDIR:-/tmp}
-tar czf $S/odir-src.tgz --exclude=./target --exclude=./target-bookworm --exclude=./.git .
+tar czf $S/odir-src.tgz --exclude=./target --exclude=./target-bookworm --exclude=./.git --exclude=./.claude --exclude=./dist .
 scp -o BatchMode=yes "$S/odir-src.tgz" "$HOST:D:/odir-test/odir-src.tgz" >/dev/null
 timeout 120 ssh -o BatchMode=yes $HOST 'powershell -NoProfile -Command -' < $HERE/rebuild.ps1 | tail -1
 for i in $(seq 1 60); do

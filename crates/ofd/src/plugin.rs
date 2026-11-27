@@ -227,6 +227,30 @@ pub(crate) fn check_trusted(path: &Path, _owner: u32, directory: bool, top: &Pat
         .map_err(|(component, reason)| PluginError::Untrusted { path: component, reason })
 }
 
+/// The one error text of a plugin that needs a native broker on a platform
+/// without brokers (Windows: `broker_unsupported.rs`; other non-Linux Unix:
+/// `broker.rs`). S-49.
+pub(crate) const BROKER_UNSUPPORTED: &str = "native plugin brokers are not supported on this platform";
+
+/// Capabilities of a verified manifest whose plugin runs only with a native
+/// broker (Podman inventory, PostgreSQL and OpenLDAP read). A plugin without
+/// one of them (pure WASM) needs no broker on any platform. S-49.
+pub(crate) fn needs_native_broker(capabilities: &[String]) -> bool {
+    use onesimus_plugins::wasm::{OPENLDAP_READ, PODMAN_INVENTORY, POSTGRESQL_READ};
+    capabilities.iter().any(|c| [PODMAN_INVENTORY, POSTGRESQL_READ, OPENLDAP_READ].contains(&c.as_str()))
+}
+
+/// [`PluginSession::take_scan`] on a session's scan table: without one (a
+/// plugin without host scan, and always on Windows, where the scan table has
+/// no values, `podman_scan_unsupported.rs`) every `source_ref` is refused.
+/// S-50.
+pub(crate) fn take_scan_from(scans: Option<&crate::podman_scan::SharedScans>, entry: &pb::FileEntry)
+    -> Result<crate::podman_scan::Taken, PluginError> {
+    let scans = scans.ok_or_else(|| PluginError::Runtime("scan reference without a host scan".into()))?;
+    let mut table = scans.lock().map_err(|_| PluginError::Runtime("scan table unavailable".into()))?;
+    table.take(&entry.source_ref, &entry.path, entry.kind).map_err(PluginError::Runtime)
+}
+
 /// Most plugin instances one File Daemon runs at the same time.
 const MAX_INSTANCES: usize = 16;
 /// How often a waiting call looks at the job's cancel flag.
@@ -308,6 +332,7 @@ pub(crate) fn prepare_broker(resolved: &Resolved, line: &PluginLine, plugin_dir:
 #[allow(clippy::too_many_arguments, clippy::needless_return)]
 pub(crate) fn prepare_broker_for(resolved: &Resolved, line: &PluginLine, plugin_dir: &Path, triplet: &str, chunk: u32,
     owner: u32, top: &Path, context: &BrokerContext) -> Result<Option<PreparedBroker>, PluginError> {
+    #[cfg(unix)]
     use onesimus_plugins::wasm::{OPENLDAP_READ, POSTGRESQL_READ};
     let load = |e: &dyn fmt::Display| PluginError::Load(e.to_string());
     let bundle = bundle::read_bundle(&resolved.bundle, RuntimeLimits::default().max_component_bytes).map_err(|e| load(&e))?;
@@ -317,13 +342,14 @@ pub(crate) fn prepare_broker_for(resolved: &Resolved, line: &PluginLine, plugin_
     let verified = onesimus_plugins::verify(&bundle.manifest_bytes, &bundle.ed25519_signature, bundle.artifact_bytes,
         &bundle.x509_certificate_chain_der, &policy, now).map_err(|e| load(&e))?;
     let manifest = verified.manifest();
+    #[cfg(unix)]
     let has = |c: &str| manifest.capabilities.iter().any(|m| m == c);
     // No native brokers on this platform (broker_unsupported.rs).
     #[cfg(windows)]
     return {
         let _ = (line, plugin_dir, triplet, chunk, owner, top, context);
-        if has(onesimus_plugins::wasm::PODMAN_INVENTORY) || has(POSTGRESQL_READ) || has(OPENLDAP_READ) {
-            Err(PluginError::Load(crate::broker::UNSUPPORTED.into()))
+        if needs_native_broker(&manifest.capabilities) {
+            Err(PluginError::Load(BROKER_UNSUPPORTED.into()))
         } else {
             Ok(None)
         }
@@ -586,9 +612,7 @@ impl Session {
     /// The host scan entry of a listed `FileEntry` with `source_ref`:
     /// unknown, reused, foreign path or wrong kind are refused (P0 (2)).
     pub(crate) fn take_scan(&self, entry: &pb::FileEntry) -> Result<crate::podman_scan::Taken, PluginError> {
-        let scans = self.scans.as_ref().ok_or_else(|| PluginError::Runtime("scan reference without a host scan".into()))?;
-        let mut table = scans.lock().map_err(|_| PluginError::Runtime("scan table unavailable".into()))?;
-        table.take(&entry.source_ref, &entry.path, entry.kind).map_err(PluginError::Runtime)
+        take_scan_from(self.scans.as_ref(), entry)
     }
 
     /// Records the file index of a saved scan entry (target of hard links).
@@ -642,10 +666,57 @@ impl Session {
 pub(crate) mod testkit;
 pub(crate) mod trust;
 
+/// S-49/S-50 on every platform (also run on Windows): which manifests need a
+/// broker, the one refusal text, the refusal of a scan reference without scan.
+#[cfg(test)]
+mod platform_paths_tests {
+    use super::*;
+
+    #[test]
+    fn only_broker_capabilities_need_a_broker() {
+        let caps = |c: &[&str]| c.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for c in [onesimus_plugins::wasm::PODMAN_INVENTORY, onesimus_plugins::wasm::POSTGRESQL_READ,
+                  onesimus_plugins::wasm::OPENLDAP_READ] {
+            assert!(needs_native_broker(&caps(&["files.read", c])), "{c}");
+        }
+        assert!(!needs_native_broker(&caps(&[])));
+        assert!(!needs_native_broker(&caps(&["files.read"])));
+        #[cfg(windows)]
+        assert_eq!(crate::broker::UNSUPPORTED, BROKER_UNSUPPORTED);
+    }
+
+    /// S-50: an entry with a scan reference and no host scan is refused (the
+    /// only path on Windows); the Unix table path: `podman_scan` tests.
+    #[test]
+    fn a_scan_reference_without_a_host_scan_is_refused() {
+        let entry = pb::FileEntry { path: b"/@podman/uid-1/volumes/v/data/f".to_vec(), source_ref: vec![7u8; 16],
+            kind: pb::FileKind::Regular as i32, ..Default::default() };
+        match take_scan_from(None, &entry) {
+            Err(PluginError::Runtime(text)) => assert_eq!(text, "scan reference without a host scan"),
+            Err(other) => panic!("{other}"),
+            Ok(_) => panic!("a scan reference without a host scan was taken"),
+        }
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    /// S-52: a PostgreSQL restore job has no broker process, the port links the
+    /// postgresql imports and refuses every call with a clear text.
+    #[test]
+    fn the_postgresql_restore_port_starts_nothing_and_refuses_every_call() {
+        use onesimus_plugins::wasm::{BrokerFunction, BrokerPort, PostgresqlFunction, POSTGRESQL_READ};
+        let prepared = pg_restore_stub().unwrap();
+        assert!(prepared.broker.is_none() && prepared.scans.is_none() && prepared.warnings.is_empty());
+        let mut port = PgRestoreStub;
+        assert_eq!(port.capability(), POSTGRESQL_READ);
+        assert!(!port.serves(POSTGRESQL_READ));
+        assert_eq!(port.call(BrokerFunction::Postgresql(PostgresqlFunction::Info), b""),
+                   Err("postgresql.read is not available in a restore job".to_string()));
+    }
 
     #[test]
     fn line_names_options_and_escapes() {

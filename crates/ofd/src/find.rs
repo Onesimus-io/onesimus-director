@@ -185,11 +185,12 @@ pub fn stat_of_ex(p: &[u8]) -> Result<(Stat, Vec<u8>), i32> {
     }
 }
 
-/// fstype() on Windows: the name of the volume's file system ("NTFS", …;
-/// Bareos: `GetVolumeInformationW`).
+/// fstype() on Windows: the name of the volume's file system in lower case
+/// ("ntfs", "refs", "fat32"; findlib/fstype.cc: `GetVolumeInformation`, then
+/// `lcase(fs)` "to be consistent with other OSes").
 #[cfg(windows)]
 pub fn fstype(fname: &[u8]) -> Option<String> {
-    crate::winfs::fstype(&crate::vss::translate(fname))
+    crate::winfs::fstype(&crate::vss::translate(fname)).map(|fs| fs.to_ascii_lowercase())
 }
 
 /// RestoreFileTimes() on Windows: the access and modification time the
@@ -295,11 +296,9 @@ impl<'a> Finder<'a> {
         if ff.fstypes.is_empty() {
             return true;
         }
+        // find_one.cc AcceptFstype(): bstrcmp, also on Windows (`fstype = ntfs`
+        // matches, `fstype = NTFS` does not, as fstype() is lower case there)
         match fstype(&ff.fname) {
-            // Windows names the file system in capitals ("NTFS"), a FileSet writes `fstype = ntfs`
-            #[cfg(windows)]
-            Some(fs) => ff.fstypes.iter().any(|t| t.eq_ignore_ascii_case(&fs)),
-            #[cfg(not(windows))]
             Some(fs) => ff.fstypes.iter().any(|t| *t == fs),
             None => false,
         }

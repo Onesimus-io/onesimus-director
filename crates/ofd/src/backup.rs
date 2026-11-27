@@ -1351,7 +1351,9 @@ mod tests {
         assert_eq!(t[3], "1 1 0");
         assert!(t[4].starts_with("1 3 /@test/main/a.dump\0"), "{}", t[4]);
         assert_eq!(t[5], eod);
-        assert_eq!(t[6], "1 2 0");
+        // findlib/attribs.cc SelectDataStream(): BackupRead stream on Windows
+        // for plugin files too (binit sets use_backup_api, SetCmdPlugin keeps it)
+        assert_eq!(t[6], format!("1 {} 0", select_data_stream(Flags::default())));
         assert_eq!(t[7], "hel");
         assert_eq!(t[8], "lo");
         assert_eq!(t[9], eod);
@@ -1379,6 +1381,18 @@ mod tests {
         assert_eq!(do_strip(2, b"/a/b/c"), Some(b"/c".to_vec()));
         assert_eq!(do_strip(3, b"/a/b/c"), None);
         let mut f = Flags::default();
+        // findlib/attribs.cc SelectDataStream(): Windows uses the BackupRead
+        // stream (no sparse) unless the FileSet is portable
+        #[cfg(windows)]
+        {
+            assert_eq!(select_data_stream(f), STREAM_WIN32_DATA);
+            f.set(FO_SPARSE);
+            assert_eq!(select_data_stream(f), STREAM_WIN32_DATA);
+            f.set(FO_COMPRESS);
+            assert_eq!(select_data_stream(f), STREAM_WIN32_COMPRESSED_DATA);
+            f = Flags::default();
+            f.set(FO_PORTABLE);
+        }
         assert_eq!(select_data_stream(f), STREAM_FILE_DATA);
         f.set(FO_SPARSE);
         assert_eq!(select_data_stream(f), STREAM_SPARSE_DATA);

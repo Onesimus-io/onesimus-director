@@ -13,8 +13,12 @@
 //! - fd:session:N — one per Director connection (status, backup, restore)
 //! - fd:heartbeat — periodic keepalive
 
-// Windows (W1): the POSIX file tree code stays compiled but is unreachable
-// there (file jobs are refused, see platform.rs); no dead-code noise for it.
+// Windows: file jobs run (Win32 path: winfs.rs, winattr.rs, vss.rs). What
+// stays compiled but unused there, on purpose (checked 27.11.2026 without
+// this allow, 21 warnings, all of these): the POSIX ACL/xattr serialization
+// (Windows ACLs travel in the BackupRead data), the Podman host scan
+// (`podman_scan_unsupported.rs`), the broker preparation (no native brokers,
+// `broker_unsupported.rs`) and helpers only tests call.
 #![cfg_attr(windows, allow(dead_code))]
 
 mod accept;

@@ -60,10 +60,25 @@ Nicht geprüft (kein Mac): Laufzeit, launchd-Einbindung, Pfade
 (`/etc/bareos` → unter macOS üblich `/usr/local/etc/bareos` bzw.
 `/opt/bareos/etc`), mDNS über `mdns-sd`.
 
-## Windows: Blocker (x86_64-pc-windows-gnu, gleicher zig-Weg)
+## Windows: Bau
 
-Der Bau bricht heute schon in den Abhängigkeiten ab; was in `odir`/`ofd`
-dahinter kommt, ist aus dem Quelltext gesammelt (Unix-APIs je Datei).
+`ofd` (und `oconsole`) bauen für Windows: auf der VM mit MSVC
+(`scripts/windows-vm/ship.sh`), auf der Workstation als Prüfung ohne VM mit
+zig (27.11.2026, Issue #11):
+
+```
+PATH=~/.local/zigenv/bin:$PATH cargo-zigbuild check -p ofd --tests \
+  --target x86_64-pc-windows-gnu --features bareos-bnet/vendored-openssl
+```
+
+(`ring` braucht einen C-Compiler für das Ziel, `openssl-sys` die
+mitgebaute OpenSSL.) `odir` wird für Windows nicht gebaut.
+
+## Windows: Blocker von odir und gemeinsamen Crates (Stand 21.11.2026)
+
+Für `odir` gilt die Liste unten weiter; die ofd-Zeilen sind überholt (siehe
+„Windows: Stand von ofd“ und „Windows: bewusst nicht unterstützt“). Gesammelt
+aus dem Quelltext (Unix-APIs je Datei).
 
 ### Abhängigkeiten / gemeinsame Crates
 
@@ -91,7 +106,7 @@ dahinter kommt, ist aus dem Quelltext gesammelt (Unix-APIs je Datei).
 | `mdns.rs` | Interface-Abfrage (prüfen, `mdns-sd` selbst ist portabel) |
 | `grpc/tls.rs` | Dateirechte der Schlüssel |
 
-### ofd
+### ofd (überholt, Stand 21.11.2026 vor W1/W2)
 
 | Datei | Blocker |
 | --- | --- |
@@ -144,10 +159,25 @@ Gemessen auf `joerg.bernau@vm` (Windows 11, `VM-WIN11-DEV`), gebaut mit MSVC 14.
 
 - **VSS:** umgesetzt und gemessen (22.11.2026, `crates/ofd/src/vss.rs`). Bei `fileset vss=1` (`EnableVSS`, Vorgabe yes; odir sendet es jetzt auch ohne ausdrückliche Angabe) legt ofd je Laufwerk der Include-Liste eine Schattenkopie (`Win32_ShadowCopy`, `ClientAccessible`, per PowerShell des Systemverzeichnisses) an. Namen, Metadaten und Daten werden aus `\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN\…` gelesen, der Katalog behält `D:/…`; Jobs auf demselben Laufwerk teilen eine Kopie. Gemessen: eine ohne Freigabe gesperrte Datei wird gesichert und wiederhergestellt. Grenzen: nur dateisystemkonsistent (keine VSS-Writer, keine anwendungskonsistenten Datenbanken), keine Aufräumung verwaister Kopien nach einem ofd-Absturz, Fehler beim Anlegen sind nur eine Warnung. Ein nativer Weg über `vssapi` (IVssBackupComponents) wäre die Alternative mit Writern.
 - **OneDrive:** eigenes Thema, voraussichtlich als Plugin (Platzhalter/Cloud-Dateien, Hydrierung); noch nicht entworfen.
-- **Plugin-Vertrauensprüfung:** unverändert fail-closed (S-52), Plugins laden auf Windows nicht.
-- **Dienstbetrieb:** `winservice.rs` ist nicht ohne Dienst-Installation getestet und wurde nicht installiert.
+- **Plugin-Vertrauensprüfung:** umgesetzt (S-52, 22.11.2026): Besitzer-SID und DACL jedes Pfadbestandteils (`win_trust.rs`, `trust_acl.rs`). Plugins mit nativem Broker lehnt ofd ab (siehe unten); ein reines WASM-Plugin ohne Broker unter Windows ist nicht gemessen.
+- **Dienstbetrieb:** umgesetzt (`daemon_crate::winservice`, Anmeldung beim Service Control Manager, Stop/Shutdown), aber nicht gemessen: dazu müsste auf der geteilten VM ein Dienst installiert werden (VM-weiter Eingriff, nur nach Rückfrage).
+- **`fstype`:** seit 27.11.2026 wie Bareos klein geschrieben („ntfs“, findlib/fstype.cc `lcase`) und exakt verglichen; vorher verglich ofd ohne Rücksicht auf Groß-/Kleinschreibung (`fstype = NTFS` griff, bei Bareos nicht). Auf der VM nicht gemessen.
 - **Gemessen am 22.11.2026:** Estimate (voll und inkrementell, vor und nach dem Lauf: 4 Einträge, danach `files=0`), inkrementelle Sicherung (der Job enthält nur `a.txt`, `hard1.txt`, `new.txt`) und die Wiederherstellung der Kette Voll + Inkrementell mit `bad=0` (`windows_fd::incremental_and_estimate_through_the_windows_fd`).
 - **Datei über 4 GiB gemessen (22.11.2026):** `huge.bin` mit 4 924 125 241 Byte (Zufallsblöcke bei 4 GiB − 64 KiB, 4 GiB, 4 GiB + 12 345 und am Ende) wird gesichert (FD liest 4,92 GB, gespeichert 5,4 MB mit GZIP, 1:47 min) und wiederhergestellt, Länge und SHA-256 gleich (`windows_fd::a_file_over_four_gigabytes_through_the_windows_fd`).
 - **UNC-Pfade (gemessen 22.11.2026):** `File = //localhost/odirunc` (Freigabe auf dem Testhost, per SMB gelesen): Sicherung ohne Fehler, Katalognamen `//localhost/odirunc/…` wie gesendet (Umlaute in UTF-8), kein VSS (kein Laufwerksbuchstabe, daher auch keine Schattenkopie für Netzfreigaben – gesperrte Dateien dort bleiben gesperrt). Restore mit `where=D:/…` legt `…\localhost\odirunc\…` an, Restore mit `where=//localhost/odirunc/back` auf die Freigabe selbst; beide bit-gleich (Test `a_unc_path_through_the_windows_fd`). Nicht gemessen: eine Freigabe eines anderen Rechners mit Anmeldung, zugeordnete Laufwerksbuchstaben (`net use Z:` gilt je Anmeldesitzung; ein FD als Dienst sieht sie nicht, daher UNC-Namen verwenden), Rechte des Dienstkontos auf der Freigabe.
-- **Nicht gemessen:** ganze Laufwerke (`C:/`), `fstype`-Filter, `Portable = yes`, Verify auf Windows (der Prüfsummenpfad benutzt den Win32-Strom, damit er mit dem Backup übereinstimmt; Verify gegen einen passiven Client hängt, STUBS S-59), EFS-verschlüsselte und komprimierte NTFS-Dateien, OneDrive-Platzhalter.
+- **Nicht gemessen:** ganze Laufwerke (`C:/`), der `fstype`-Filter auf der VM, `Portable = yes`, Verify auf Windows (der Prüfsummenpfad benutzt den Win32-Strom, damit er mit dem Backup übereinstimmt; Verify gegen einen passiven Client hängt, STUBS S-59), EFS-verschlüsselte und komprimierte NTFS-Dateien, OneDrive-Platzhalter.
 - **Rechte:** Der Test lief mit einer erhöhten Administrator-Sitzung (`IsInRole(Administrator)` war wahr); Backup- und Restore-Privilegien werden eingeschaltet (`enable_backup_privileges`). Ohne Administratorrechte nicht gemessen.
+
+## Windows: bewusst nicht unterstützt (ofd, Stand 27.11.2026)
+
+Jede Stelle lehnt mit einer festen Meldung ab und verwirft nichts stillschweigend
+(Issue #11, STUBS S-49 bis S-53):
+
+| Funktion | Verhalten unter Windows | Ort |
+|---|---|---|
+| Native Plugin-Broker (OpenLDAP, PostgreSQL, Podman) | Das Plugin lädt nicht: `native plugin brokers are not supported on this platform` (ein Text für Windows und andere Nicht-Linux-Systeme, `plugin::BROKER_UNSUPPORTED`; welche Manifeste einen Broker brauchen: `plugin::needs_native_broker`, auf jeder Plattform getestet) | `broker_unsupported.rs`, `plugin.rs` |
+| Podman-Host-Scan | Einträge mit `source_ref` werden abgelehnt: `scan reference without a host scan` bzw. im Backup `host scan entries are not supported on this platform` (Fatal); getestet mit `plugin::take_scan_from` | `podman_scan_unsupported.rs`, `backup.rs` |
+| POSIX-ACL- und xattr-Ströme (z. B. aus einer Linux-Sicherung) | Wiederherstellung meldet wie Bareos `Can't restore ACLs of … - incompatible acl stream encountered - <n>` bzw. `… Extended Attributes …`; Windows-ACLs, Besitzer und ADS laufen im Win32-Strom | `acl_xattr.rs` |
+| `-u`/`-g` (Benutzerwechsel) | ignoriert mit Warnung; das Dienstkonto steht im Service Control Manager | `main.rs` |
+| Anwendungskonsistente Schattenkopien (VSS-Writer) | nicht vorhanden; VSS ist dateisystemkonsistent (WMI), siehe oben | `vss.rs` |
+| PostgreSQL-Restore über das Plugin | auch unter Linux ohne Broker (`PgRestoreStub`: jeder Aufruf scheitert mit `postgresql.read is not available in a restore job`); Online-Restore ist Phase 3 von POSTGRESQL-PLUGIN.md | `plugin.rs` |

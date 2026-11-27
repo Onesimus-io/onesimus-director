@@ -15,17 +15,27 @@ fn main() {
     write_module_tree();
     rerun_on_commit();
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    let mut cmd = std::process::Command::new("date");
-    cmd.env("LC_ALL", "C").arg("-u");
-    if let Ok(epoch) = std::env::var("SOURCE_DATE_EPOCH") {
-        cmd.arg("-d").arg(format!("@{epoch}"));
-    }
-    let date = cmd
-        .arg("+%d %B %Y")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    println!("cargo:rustc-env=ONESIMUS_DAEMON_BUILD_DATE={date}");
+    // computed here, not with `date(1)`: Windows has no such program (the
+    // date was empty in Windows builds of ofd and osd)
+    let epoch = std::env::var("SOURCE_DATE_EPOCH").ok().and_then(|e| e.trim().parse::<i64>().ok())
+        .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64).unwrap_or(0));
+    println!("cargo:rustc-env=ONESIMUS_DAEMON_BUILD_DATE={}", utc_date(epoch));
+}
+
+/// `%d %B %Y` of a Unix time in UTC (`date -u "+%d %B %Y"`, C locale).
+fn utc_date(epoch: i64) -> String {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August",
+        "September", "October", "November", "December"];
+    // days since 1970-01-01 to the civil date (Howard Hinnant's days_from_civil, inverted)
+    let z = epoch.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{day:02} {} {year}", MONTHS[(month - 1) as usize])
 }
