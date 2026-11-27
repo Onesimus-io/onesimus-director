@@ -7,31 +7,52 @@
 //!
 //! Compatible with C++ bareos-fd status output format.
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::config::FdConfig;
+
+/// daemon_start_time (Unix seconds), set once at startup ([`mark_start`]).
+static DAEMON_START: OnceLock<i64> = OnceLock::new();
+
+/// NumJobsRun(): jobs that ended since the daemon started.
+static JOBS_RUN: AtomicUsize = AtomicUsize::new(0);
+
+/// Records the daemon's start time (main, once).
+pub fn mark_start() {
+    let _ = DAEMON_START.set(jiff::Timestamp::now().as_second());
+}
+
+/// A job ended (its "2800 End Job" went to the Director).
+pub fn job_ended() {
+    JOBS_RUN.fetch_add(1, Ordering::Relaxed);
+}
+
+/// bstrftime_nc(): `%d-%b-%y %H:%M` in local time.
+fn time_nc(secs: i64) -> String {
+    jiff::Timestamp::from_second(secs).map(|t| t.to_zoned(jiff::tz::TimeZone::system()).strftime("%d-%b-%y %H:%M").to_string())
+        .unwrap_or_default()
+}
 
 /// Generate status output (same format as C++ FD).
 pub fn fd_status(config: &FdConfig) -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    let now = jiff::Zoned::now();
-
     let mut output = String::new();
 
-    // Header — same format as C++ FD
+    // filed/status.cc ListStatusHeader(): version with the build date, the
+    // daemon's start time, jobs run and running, the binary info
     output.push_str(&format!(
-        "{} Version: {version} ({}) {}\n",
-        config.name,
-        now.strftime("%d %B %Y"),
-        std::env::consts::OS,
+        "{} Version: {} ({}) {}\n",
+        config.name, crate::version::FULL, crate::version::DATE, crate::version::os_info(),
+    ));
+    let started = *DAEMON_START.get_or_init(|| jiff::Timestamp::now().as_second());
+    output.push_str(&format!(
+        "Daemon started {}. Jobs: run={} running={}, Onesimus binary\n",
+        time_nc(started), JOBS_RUN.load(Ordering::Relaxed), crate::sd::running().len(),
     ));
     output.push_str(&format!(
-        "Daemon started {}. Jobs: run=0 running={}, Bareos Rust binary\n",
-        now.strftime("%d-%b-%Y %H:%M"),
-        crate::sd::running().len(),
-    ));
-
-    // System info
-    output.push_str(&format!(
-        " Sizeof: boffset_t=8 size_t=8 debug=0 trace=0 bwlimit=0kB/s\n"
+        " Sizeof: boffset_t=8 size_t={} debug={} trace={} bwlimit={}kB/s\n",
+        std::mem::size_of::<usize>(), bareos_bnet::debug::debug_level(), u8::from(bareos_bnet::debug::trace_enabled()),
+        commas(config.max_bandwidth_per_job / 1024),
     ));
 
     output.push('\n');

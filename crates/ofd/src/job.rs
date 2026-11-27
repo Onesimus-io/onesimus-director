@@ -215,6 +215,7 @@ impl<'a> Session<'a> {
                 self.msgs.status(), c.job_files, c.read_bytes, c.job_bytes, self.msgs.job_errors, vss
             );
             info!("job {} ({}) ended: {}", self.msgs.job_id, self.msgs.job, end.trim_end());
+            status::job_ended();
             self.reply(dir, &end);
         }
         self.msgs.flush(dir);
@@ -258,7 +259,7 @@ impl<'a> Session<'a> {
         self.set_storage_auth_key(&vals[4].text(), tls);
         info!("session {}: job {job_id} '{job}'", self.session_id);
         // The Director stores the text after "2000 OK Job" as the uname.
-        self.reply(dir, &format!("2000 OK Job {} ({}) {},{}", crate::version::FULL, crate::version::SHORT_DATE,
+        self.reply(dir, &format!("2000 OK Job {} ({}) {},{}", crate::version::FULL, crate::version::short_date(),
             crate::version::os_info(), crate::version::platform()))
     }
 

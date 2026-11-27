@@ -182,6 +182,8 @@ struct Cli {
 }
 
 fn main() {
+    // daemon_start_time for `status` (filed/status.cc ListStatusHeader)
+    status::mark_start();
     let cli = Cli::parse();
     if let Some(path) = cli.check_plugin.as_deref() {
         match check_plugin(path, cli.plugin_policy.as_deref().unwrap(),
