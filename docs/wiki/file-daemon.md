@@ -121,7 +121,8 @@ und nicht der Director, sondern Defender, der jede Datei prüft, die ofd öffnet
 |---|---|
 | Job | `WinD-Test` auf PDC: Laufwerk `D:` der Test-VM (Windows 11), 399 672 Dateien, 119 GB (Estimate), GZIP, VSS |
 | Weg | `ofd.exe` (Release) auf der VM, passiver Client → osd auf der H340 (`H340File2`) → Katalog `PDC-18` |
-| Durchsatz | Mittel 2,3–3,0 MB/s (nach GZIP), in Bäumen mit vielen kleinen Dateien (`rust`, `vcpkg`, `flutter`) bis herab auf 70 KB/s; Dauer hochgerechnet etwa 10 Stunden |
+| Durchsatz | Mittel 2,3–3,0 MB/s (nach GZIP), in Bäumen mit vielen kleinen Dateien (`rust`, `vcpkg`, `flutter`) bis herab auf 70 KB/s |
+| Ergebnis | JobId 1816 `Backup OK` nach 2 h 40 min (13:37–16:18; hochgerechnet waren etwa 10 h, vermutlich lagen die langsamen Bäume mit vielen kleinen Dateien früh im Lauf): 403 209 Dateien, 122,4 GB gelesen, 28,8 GB geschrieben (GZIP 76,5 %), Mittel 3,0 MB/s, 0 Fehler, VSS ja, 2 Volumes |
 | CPU in 5 s | `MsMpEng` (Defender) 1,47 s, `ofd` 0,23 s, `System` 0,14 s (8 Kerne) |
 | Gegenseite | H340 zu 95 % untätig (osd 2 % CPU, kein E/A-Warten), PostgreSQL auf PDC untätig |
 
