@@ -6,6 +6,13 @@ onesimus (25.1.2+onesimus.0.2.0-2) UNRELEASED; urgency=medium
     script file carries SPDX-License-Identifier and SPDX-FileCopyrightText
     (checked in CI by scripts/ci/check-spdx.sh). Maintainer contact is
     contact@onesimus.io.
+  * odir: the scheduler starts jobs without a Storage of their own: the
+    run request takes the storage like GetJobStorage (storage of the Run's
+    Pool, the Run's Storage, the storage of the Job's Pool, the Job's
+    Storage). Before, such a job (Onesimus-Repos on PDC: only its Pool
+    names a Storage) was never started ("Storage '' not found"), while
+    "status director" listed it. The journal line "job ... not started"
+    now carries the reason.
   * odir: DirectorApi configuration CRUD (raw text) also for Client
     resources: Read/Create/Update/Delete/ListResources, listed by
     GetConfigCapabilities when the Client ACL allows a client. Delete

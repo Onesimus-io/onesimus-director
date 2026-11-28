@@ -9,5 +9,8 @@ $env:CARGO_TARGET_DIR = 'D:\odir-test\target'
 $env:PATH = "$env:USERPROFILE\.cargo\bin;" + $env:PATH
 & "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\Launch-VsDevShell.ps1" -VsInstallationPath "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools" -Arch amd64 -SkipAutomaticLocation | Out-Null
 Remove-Item D:\odir-test\build.done -ErrorAction SilentlyContinue
-cargo build -p ofd 2>&1 | Tee-Object -FilePath D:\odir-test\build.log
+# ship.sh with ONESIMUS_WINDOWS_RELEASE=1 leaves release.flag: optimised ofd.exe (throughput tests)
+$cargoArgs = @('build', '-p', 'ofd')
+if (Test-Path D:\odir-test\release.flag) { $cargoArgs += '--release' }
+cargo @cargoArgs 2>&1 | Tee-Object -FilePath D:\odir-test\build.log
 "exit=$LASTEXITCODE" | Out-File D:\odir-test\build.done

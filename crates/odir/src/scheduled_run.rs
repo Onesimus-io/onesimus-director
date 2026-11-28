@@ -280,6 +280,22 @@ fn level_name(level: bareos_config::resources::JobLevel) -> String {
     format!("{level:?}")
 }
 
+/// job.cc GetJobStorage() of a scheduled run: the storage of the Run's
+/// Pool, the Run's Storage, the storage of the Job's Pool, the Job's
+/// Storage (the first of a list each). Without a Run directive the Job's
+/// Pool and Storage alone.
+pub fn job_storage(cfg: &DirectorConfig, job: &JobResource, run: Option<&RunDirective>) -> String {
+    let pool_storage = |pool: &str| cfg.raw.iter()
+        .find(|r| r.norm_type() == "pool" && r.name() == Some(pool))
+        .and_then(|r| r.directives.iter().rev().find(|d| d.norm_key() == "storage").and_then(|d| d.first()))
+        .map(|s| s.split(',').next().unwrap_or("").trim().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty());
+    run.and_then(|r| r.pool.as_deref()).and_then(pool_storage)
+        .or_else(|| run.and_then(|r| r.storage.clone()))
+        .or_else(|| pool_storage(&job.pool))
+        .unwrap_or_else(|| job.storage.clone())
+}
+
 /// The confirmed run request of a scheduled job: SetJcrDefaults (job,
 /// level, client, fileset, storage, pool of the Job resource) with the
 /// level, pool and storage of the Run directive.
@@ -293,7 +309,19 @@ pub fn run_request(cfg: &DirectorConfig, job: &JobResource, run: Option<&RunDire
     if let Some(level) = run.and_then(|r| r.level).or(job_level) {
         arguments.push(arg("level", level_name(level)));
     }
-    if let Some(storage) = run.and_then(|r| r.storage.clone()) {
+    // SetJcrDefaults → GetJobStorage(): Copy and Migrate keep only the
+    // Run's Storage (they determine their read storage when they run);
+    // every other job takes the storage of the Run's Pool, the Run's
+    // Storage, the storage of the Job's Pool, then the Job's Storage. A job
+    // without a Storage of its own (only its Pool's) was never started by
+    // the scheduler before: run_selected fell back to the empty Job Storage
+    // ("Storage '' not found", Onesimus-Repos on PDC, 21.–27.11.2026).
+    let storage = if matches!(job.job_type, JobType::Copy | JobType::Migrate) {
+        run.and_then(|r| r.storage.clone())
+    } else {
+        Some(job_storage(cfg, job, run)).filter(|s| !s.is_empty() && *s != job.storage)
+    };
+    if let Some(storage) = storage {
         arguments.push(arg("storage", storage));
     }
     // Backups take their pool from backup_pool() (ApplyPoolOverrides).
@@ -343,7 +371,11 @@ impl Launcher {
                 .and_then(|rest| rest.trim_end().parse().ok()))
             .unwrap_or(0);
         if job_id == 0 {
-            tracing::warn!("Scheduler: job {job_name} not started: {}", result.text_output.trim_end());
+            // CommandResult::error() carries its text in error_message;
+            // text_output alone left the journal line empty.
+            let reason = [result.text_output.trim_end(), result.error_message.trim_end()]
+                .into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+            tracing::warn!("Scheduler: job {job_name} not started: {reason}");
         } else {
             tracing::info!("Scheduler: job {job_name} queued, JobId={job_id}");
         }
@@ -389,6 +421,27 @@ mod tests {
         assert_eq!(args(&run_request(&cfg, &job, Some(&run("daily at 1:00")), 0)), ["job=a", "yes"]);
         let (cfg, job) = job_with_level();
         assert_eq!(args(&run_request(&cfg, &job, Some(&run("daily at 1:00")), 0)), ["job=a", "level=Differential", "yes"]);
+    }
+
+    #[test]
+    fn request_takes_the_pool_storage_of_a_job_without_storage() {
+        // Onesimus-Repos on PDC: Pool H340 with Storage, no Job Storage.
+        let cfg = DirectorConfig::from_str(
+            "Director { Name=dir; Password=x }\nCatalog { Name=c; DbName=b }\nClient { Name=fd; Password=x }\n\
+             Storage { Name=PoolSt; Address=localhost; Password=x; Device=D; Media Type=File }\n\
+             Storage { Name=Other; Address=localhost; Password=x; Device=D; Media Type=File }\n\
+             Pool { Name=P; Pool Type=Backup; Storage=PoolSt }\nPool { Name=Q; Pool Type=Backup; Storage=Other }\n\
+             FileSet { Name=fs; Include { File=/etc } }\nMessages { Name=Standard }\n\
+             Job { Name=a; Type=Backup; Level=Incremental; Client=fd; FileSet=fs; Pool=P; Messages=Standard }\n").unwrap();
+        let job = cfg.find_job("a").unwrap().clone();
+        assert!(job.storage.is_empty());
+        assert_eq!(args(&run_request(&cfg, &job, Some(&run("Level=Incremental Mon-Sat at 23:30")), 0)),
+            ["job=a", "level=Incremental", "storage=PoolSt", "yes"]);
+        // the Run's Storage, and the storage of the Run's Pool before it
+        assert_eq!(args(&run_request(&cfg, &job, Some(&run("Storage=Other daily")), 0)),
+            ["job=a", "level=Incremental", "storage=Other", "yes"]);
+        assert_eq!(job_storage(&cfg, &job, Some(&run("Pool=Q Storage=PoolSt daily"))), "Other");
+        assert_eq!(job_storage(&cfg, &job, None), "PoolSt");
     }
 
     fn job_with_level() -> (DirectorConfig, JobResource) {

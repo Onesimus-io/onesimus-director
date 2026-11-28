@@ -386,20 +386,10 @@ fn list_scheduled_jobs(ua: &mut Ua, ast: &CommandAst, ctx: &ExecContext) {
     }
 }
 
-/// job.cc GetJobStorage() for a scheduled run: the storage of the Run's
-/// Pool, the Run's Storage, the storage of the Job's Pool, the Job's
-/// Storage (the first of a list each).
+/// GetJobStorage() for a scheduled run ([`crate::scheduled_run::job_storage`]).
 fn job_storage(cfg: &crate::DirectorConfig, job: &bareos_config::resources::JobResource,
                run: &bareos_config::resources::RunDirective) -> String {
-    let pool_storage = |pool: &str| cfg.raw.iter()
-        .find(|r| r.norm_type() == "pool" && r.name() == Some(pool))
-        .and_then(|r| r.directives.iter().rev().find(|d| d.norm_key() == "storage").and_then(|d| d.first()))
-        .map(|s| s.split(',').next().unwrap_or("").trim().trim_matches('"').to_string())
-        .filter(|s| !s.is_empty());
-    run.pool.as_deref().and_then(pool_storage)
-        .or_else(|| run.storage.clone())
-        .or_else(|| pool_storage(&job.pool))
-        .unwrap_or_else(|| job.storage.clone())
+    crate::scheduled_run::job_storage(cfg, job, Some(run))
 }
 
 /// Local time of a catalog timestamp ("YYYY-MM-DD HH:MM:SS"), C++ StrToUtime.
