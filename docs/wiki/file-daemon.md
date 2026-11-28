@@ -132,16 +132,23 @@ wenig (Debug-Build am Vortag 2,1 MB/s).
 
 **Regel:** `ofd.exe` wird von der Echtzeitprüfung ausgenommen (Prozess-Ausnahme).
 Das Windows-Setup setzt die Ausnahme **verpflichtend** (Entscheidung des
-Maintainers vom 28.11.2026, Umsetzung im MSI des GUI-Repositorys):
+Maintainers vom 28.11.2026, umgesetzt im MSI des GUI-Repositorys, Commit
+`201c0da`; auf der Windows-11-VM mit Tamper Protection geprüft):
 
 - Feature `Ofd`, nicht abwählbar: `Add-MpPreference -ExclusionProcess "<BinDir>\ofd.exe"`,
   bei der Deinstallation `Remove-MpPreference -ExclusionProcess "<BinDir>\ofd.exe"`.
 - In WiX eine Custom Action mit Administratorrechten (`Execute="deferred"`,
   `Impersonate="no"`) nach dem Kopieren der Dateien.
-- Ist Defender der aktive Virenschutz und die Ausnahme lässt sich nicht setzen
-  (z. B. zentral verwaltet), bricht das Setup mit klarer Meldung ab. Läuft ein
-  anderer Virenschutz (Defender passiv), protokolliert das Setup das und weist
-  darauf hin, die Ausnahme dort einzurichten.
+- Lässt sich die Ausnahme bei aktivem Defender nicht setzen (z. B. zentral
+  verwaltet), bricht das Setup **nicht** ab (Entscheid des Maintainers), sondern
+  schreibt eine Warnung ins MSI-Log und ins Ereignisprotokoll „Anwendung“; dann
+  gilt die manuelle bzw. zentrale Einrichtung unten. Läuft ein anderer
+  Virenschutz (Defender passiv), weist das Setup darauf hin, die Ausnahme dort
+  einzurichten.
+- Eine reine GUI-Installation (ohne Feature `Ofd`) setzt keine Ausnahme.
+- Das Feature `Ofd` kommt ins MSI, sobald der Release-Workflow dieses
+  Repositorys ein Windows-Zip (`ofd.exe`, `oconsole.exe`) liefert
+  (`DIRD_WINDOWS_ZIP_URL` im GUI-Repository).
 
 Für vorhandene Installationen oder ohne Setup (PowerShell als Administrator):
 
