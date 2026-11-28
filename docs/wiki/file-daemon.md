@@ -147,9 +147,12 @@ Maintainers vom 28.11.2026, umgesetzt im MSI des GUI-Repositorys, Commit
   Virenschutz (Defender passiv), weist das Setup darauf hin, die Ausnahme dort
   einzurichten.
 - Eine reine GUI-Installation (ohne Feature `Ofd`) setzt keine Ausnahme.
-- Das Feature `Ofd` kommt ins MSI, sobald der Release-Workflow dieses
-  Repositorys ein Windows-Zip (`ofd.exe`, `oconsole.exe`) liefert
-  (`DIRD_WINDOWS_ZIP_URL` im GUI-Repository).
+- Das Feature `Ofd` kommt ins MSI aus dem Windows-Zip dieses Repositorys:
+  Der Workflow `package.yml` (Job `windows`, `scripts/windows/package-zip.ps1`)
+  baut `onesimus-dird-<Version>-windows-x86_64.zip` mit `bin\ofd.exe` und
+  `bin\oconsole.exe` und hängt es mit seiner `.sha256` bei einem Tag ans
+  Release; URL und Hash gehören in `DIRD_WINDOWS_ZIP_URL` und
+  `DIRD_WINDOWS_ZIP_SHA256` des GUI-Repositorys.
 
 Für vorhandene Installationen oder ohne Setup (PowerShell als Administrator):
 

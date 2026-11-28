@@ -3,8 +3,13 @@
 #             BNET-Protokoll, Katalog-ORM, bareos-format, daemon-crate,
 #             Testgerüst ohne --ignored) und cargo doc der neuen Crates
 #   package – nur wenn test grün ist: cargo-deb auf Debian 13 (trixie),
-#             Pakete odir, ofd und oconsole als Artefakt; bei einem Tag v*
-#             zusätzlich an ein GitHub-Release gehängt.
+#             Pakete odir, ofd und oconsole als Artefakt.
+#   windows – nur wenn test grün ist: onesimus-dird-<Version>-windows-x86_64.zip
+#             (bin\ofd.exe, bin\oconsole.exe; scripts/windows/package-zip.ps1)
+#             als Artefakt, Eingabe des MSI im GUI-Repository
+#             (DIRD_WINDOWS_ZIP_URL/_SHA256).
+#   release – bei einem Tag v*: Pakete, Stücklisten und Windows-Zip an ein
+#             GitHub-Release gehängt (ein Job, damit nicht zwei das Release anlegen).
 # Die Paritätsprüfung gegen den Original-Director (tests/parity, ci/local-ci.py)
 # braucht Bareos, PostgreSQL und laufende FD/SD und bleibt in der lokalen CI.
 name: Paket
@@ -113,7 +118,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: debian:trixie
     permissions:
-      contents: write
+      contents: read        # das Release legt der Job release an
       id-token: write       # Attestierung: keyloses Signieren über OIDC
       attestations: write
     steps:
@@ -219,19 +224,105 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  windows:
+    needs: test
+    runs-on: windows-2022
+    permissions:
+      contents: read
+      id-token: write       # Attestierung: keyloses Signieren über OIDC
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\registry\index
+            ~\.cargo\registry\cache
+            ~\.cargo\git\db
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-
+
+      # Rust (rustup ist auf dem Runner), protoc in fester Version, Perl und
+      # NASM aus Strawberry Perl vor dem Perl von Git for Windows (dem fehlen
+      # Module, die der OpenSSL-Build braucht), MSVC-Umgebung für dumpbin.
+      - name: Werkzeuge
+        env:
+          PROTOC_VERSION: "29.3"
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          $zip = "$env:RUNNER_TEMP\protoc.zip"
+          Invoke-WebRequest -Uri "https://github.com/protocolbuffers/protobuf/releases/download/v$env:PROTOC_VERSION/protoc-$env:PROTOC_VERSION-win64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP\protoc"
+          "PROTOC=$env:RUNNER_TEMP\protoc\bin\protoc.exe" >> $env:GITHUB_ENV
+          "C:\Strawberry\c\bin" >> $env:GITHUB_PATH
+          "C:\Strawberry\perl\bin" >> $env:GITHUB_PATH
+
+      - name: MSVC-Umgebung
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+
+      - name: Versionsnummer
+        # wie im Job package: Tags die Version aus Cargo.toml, sonst <Version>+dev<Lauf>.g<Commit>
+        run: |
+          $base = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'odir' | Select-Object -ExpandProperty version
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $version = $base } else {
+            $version = "$base+dev$env:GITHUB_RUN_NUMBER.g$((git rev-parse --short=8 HEAD).Trim())"
+          }
+          "ZIP_VERSION=$version" >> $env:GITHUB_ENV
+          Write-Host "Version: $version"
+
+      - name: Windows-Zip bauen
+        run: .\scripts\windows\package-zip.ps1 -Version $env:ZIP_VERSION -OutDir dist
+
+      # Prüfen: gh attestation verify <zip> -R Onesimus-io/onesimus-director
+      - name: Herkunft des Zips signieren
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.zip
+
+      - name: Artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: onesimus-windows-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: [package, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Artefakte
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # Die URL des Zips und der Inhalt seiner .sha256 sind die Variablen
+      # DIRD_WINDOWS_ZIP_URL und DIRD_WINDOWS_ZIP_SHA256 des GUI-Repositorys.
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          apt-get install -y -q --no-install-recommends gh >/dev/null 2>&1 || {
-            curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-              -o /usr/share/keyrings/githubcli-archive-keyring.gpg
-            echo "deb [signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-              > /etc/apt/sources.list.d/github-cli.list
-            apt-get update -q >/dev/null && apt-get install -y -q gh >/dev/null
-          }
+          ls -lR dist
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 \
             || gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
-          gh release upload "${GITHUB_REF_NAME}" dist/*.deb dist/sbom/*.json --clobber
+          gh release upload "${GITHUB_REF_NAME}" dist/*.deb dist/sbom/*.json \
+            dist/onesimus-dird-*-windows-x86_64.zip dist/onesimus-dird-*-windows-x86_64.zip.sha256 --clobber
