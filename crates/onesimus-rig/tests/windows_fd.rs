@@ -341,7 +341,7 @@ fn a_unc_path_through_the_windows_fd() {
 ///   Daemon (device and media type `ONESIMUS_WINDOWS_SD_DEVICE`, default `H340File2`) instead of the rig SD,
 ///   whose volumes lie below `/tmp` (a tmpfs on the workstation); the SD needs a Director `bareos-dir` with
 ///   that password and reaches the passive client itself.
-/// - `ONESIMUS_WINDOWS_DRIVE_HOURS` is the longest wait for the backup (default 3).
+/// - `ONESIMUS_WINDOWS_DRIVE_HOURS` is the longest wait for the estimate and for the backup (default 3).
 #[test]
 #[ignore = "needs a running ofd.exe on a Windows host (ONESIMUS_WINDOWS_FD)"]
 fn a_whole_drive_through_the_windows_fd() {
@@ -375,7 +375,8 @@ fn a_whole_drive_through_the_windows_fd() {
     let rig = Rig::start(options).unwrap_or_else(|e| panic!("Gerüst startet nicht: {e}"));
     let started = std::time::Instant::now();
     // the walk of a whole drive takes longer than the default console wait of 60 s
-    let estimate = rig.console().and_then(|mut c| c.command("estimate job=VBackup level=Full", Duration::from_secs(1800)))
+    // (D: with 110 GB: more than 30 min), so it gets the same limit as the backup
+    let estimate = rig.console().and_then(|mut c| c.command("estimate job=VBackup level=Full", Duration::from_secs(hours * 3600)))
         .unwrap_or_else(|e| panic!("{e}"));
     eprintln!("estimate in {:?}:\n{estimate}", started.elapsed());
     if std::env::var("ONESIMUS_WINDOWS_DRIVE_BACKUP").as_deref() == Ok("0") {
