@@ -110,6 +110,58 @@ die neue Einstellung; bestehende Verbindungen werden nicht umgeschaltet.
 Status, Resolve, SetDebug, Bandbreitensteuerung, Cancel, Estimate sowie die
 Backup-/Restore-/Verify-Worker verwenden denselben gRPC-Versuch mit BNET-Fallback.
 
+## Windows: Microsoft Defender
+
+**Befund (gemessen am 28.11.2026):** Mit aktiver Echtzeitprüfung des
+Microsoft Defender ist eine Sicherung vieler kleiner Dateien unter Windows um
+ein Vielfaches langsamer. Engpass ist dann nicht ofd, nicht der Storage Daemon
+und nicht der Director, sondern Defender, der jede Datei prüft, die ofd öffnet.
+
+| Messung | Wert |
+|---|---|
+| Job | `WinD-Test` auf PDC: Laufwerk `D:` der Test-VM (Windows 11), 399 672 Dateien, 119 GB (Estimate), GZIP, VSS |
+| Weg | `ofd.exe` (Release) auf der VM, passiver Client → osd auf der H340 (`H340File2`) → Katalog `PDC-18` |
+| Durchsatz | Mittel 2,3–3,0 MB/s (nach GZIP), in Bäumen mit vielen kleinen Dateien (`rust`, `vcpkg`, `flutter`) bis herab auf 70 KB/s; Dauer hochgerechnet etwa 10 Stunden |
+| CPU in 5 s | `MsMpEng` (Defender) 1,47 s, `ofd` 0,23 s, `System` 0,14 s (8 Kerne) |
+| Gegenseite | H340 zu 95 % untätig (osd 2 % CPU, kein E/A-Warten), PostgreSQL auf PDC untätig |
+
+Der Durchsatz hängt damit an der Zahl der Dateien, nicht an den Bytes: jede
+Datei kostet die Wartezeit der Defender-Prüfung (Öffnen, Sicherheitsinformation,
+`BackupRead` aus der Schattenkopie). Ein Release-Build von ofd änderte daran
+wenig (Debug-Build am Vortag 2,1 MB/s).
+
+**Regel:** `ofd.exe` wird von der Echtzeitprüfung ausgenommen (Prozess-Ausnahme).
+Das Windows-Setup setzt die Ausnahme **verpflichtend** (Entscheidung des
+Maintainers vom 28.11.2026, Umsetzung im MSI des GUI-Repositorys):
+
+- Feature `Ofd`, nicht abwählbar: `Add-MpPreference -ExclusionProcess "<BinDir>\ofd.exe"`,
+  bei der Deinstallation `Remove-MpPreference -ExclusionProcess "<BinDir>\ofd.exe"`.
+- In WiX eine Custom Action mit Administratorrechten (`Execute="deferred"`,
+  `Impersonate="no"`) nach dem Kopieren der Dateien.
+- Ist Defender der aktive Virenschutz und die Ausnahme lässt sich nicht setzen
+  (z. B. zentral verwaltet), bricht das Setup mit klarer Meldung ab. Läuft ein
+  anderer Virenschutz (Defender passiv), protokolliert das Setup das und weist
+  darauf hin, die Ausnahme dort einzurichten.
+
+Für vorhandene Installationen oder ohne Setup (PowerShell als Administrator):
+
+```powershell
+Add-MpPreference -ExclusionProcess 'C:\Program Files\Onesimus\bin\ofd.exe'
+Get-MpPreference | Select-Object -ExpandProperty ExclusionProcess
+```
+
+In verwalteten Umgebungen richtet die IT dieselbe Ausnahme zentral ein
+(Gruppenrichtlinie, Intune/Defender for Endpoint).
+
+**Signieren ersetzt die Ausnahme nicht.** Eine Authenticode-Signatur macht
+`ofd.exe` vertrauenswürdig für SmartScreen und App-Steuerung (WDAC/AppLocker),
+aber Defender prüft Dateiinhalte beim Zugriff unabhängig davon, welches
+Programm sie liest. Es gibt keinen vorgesehenen Weg, mit dem sich ein Programm
+selbst von der Prüfung ausnimmt. Signiert werden `ofd.exe` und das MSI
+trotzdem, gegen Warnungen bei der Installation.
+
+Stand der Windows-Portierung insgesamt: [PORTIERUNG-MACOS-WINDOWS.md](../plans/PORTIERUNG-MACOS-WINDOWS.md).
+
 ## Plugins
 
 Die neue Plugin-Architektur verwendet signierte Rust-/WebAssembly-Komponenten

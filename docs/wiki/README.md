@@ -3,7 +3,7 @@
 - [Vollständigkeitsprüfung und Roadmap](../TODO-COMMANDS.md)
 - [Betrieb des Directors: Dienst, Katalog, Umgebungsvariablen, Abweichungen von Bareos](betrieb-odir.md)
 - [Kommandozeilenparameter: Director, Konsole und File Daemon](kommandozeile.md)
-- [File Daemon: gRPC mit dauerhaftem BNET-Fallback](file-daemon.md)
+- [File Daemon: gRPC mit dauerhaftem BNET-Fallback](file-daemon.md) (Windows: Defender-Ausnahme für ofd.exe, [Befund](file-daemon.md#windows-microsoft-defender))
 - [osd – Storage Daemon: Start, Konfiguration (osd.d), Stand, Abweichungen von bareos-sd](osd.md)
 - [Testgerüst Director + FD + SD (Ende-zu-Ende, `--ignored`)](testgeruest.md)
 - [Dokumentationsregel: Moduldoku, Glossar, Diagramme, Modulbaum](dokumentation.md)
