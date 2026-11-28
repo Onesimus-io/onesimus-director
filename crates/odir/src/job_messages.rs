@@ -281,6 +281,33 @@ pub struct JobReport {
     pub selected: bool,
     /// A VirtualFull backup (vbackup.rs): NativeVbackupCleanup data.
     pub vf: Option<crate::vbackup::VfInfo>,
+    /// The compression algorithms of the FileSet's Options blocks as the
+    /// summary names them (" (gzip)"), empty without compression
+    /// (inc_conf.cc FindUsedCompressalgos).
+    pub compress_algos: String,
+}
+
+/// inc_conf.cc FindUsedCompressalgos(): the compression algorithms of the
+/// option strings `opts` of a FileSet's Include blocks, " (gzip,lz4)", or ""
+/// when none compresses. The first entry of FS_options whose letters match
+/// at a 'Z' names it, so "Z6" is "gzip", not "gzip6".
+pub(crate) fn used_compress_algos(opts: &[String]) -> String {
+    const ALGOS: [(&str, &str); 14] = [("gzip", "Z6"), ("gzip1", "Z1"), ("gzip2", "Z2"), ("gzip3", "Z3"),
+        ("gzip4", "Z4"), ("gzip5", "Z5"), ("gzip6", "Z6"), ("gzip7", "Z7"), ("gzip8", "Z8"), ("gzip9", "Z9"),
+        ("lzo", "Zo"), ("lzfast", "Zff"), ("lz4", "Zf4"), ("lz4hc", "Zfh")];
+    let mut names = Vec::new();
+    for o in opts {
+        let mut k = 0;
+        while k < o.len() {
+            let rest = &o.as_bytes()[k..];
+            if rest[0] == b'Z' && let Some((name, letters)) = ALGOS.iter().find(|(_, l)| rest.starts_with(l.as_bytes())) {
+                names.push(*name);
+                k += letters.len() - 1;
+            }
+            k += 1;
+        }
+    }
+    if names.is_empty() { String::new() } else { format!(" ({})", names.join(",")) }
 }
 
 
@@ -352,6 +379,7 @@ pub fn backup_report(config: &crate::director_config::DirectorConfig, job: &bare
         allow_mixed_priority: crate::commands::defaults::bool_directive(&job_dirs, "allowmixedpriority", false),
         accurate: crate::commands::defaults::bool_directive(&job_dirs, "accurate", false),
         trigger: TRIGGER_USER.to_string(),
+        compress_algos: used_compress_algos(&crate::commands::estimate::include_option_strings(config, fileset)),
         ..Default::default()
     }
 }
@@ -544,9 +572,21 @@ pub fn backup_summary(director: &str, report: &JobReport, outcome: &JobOutcome, 
          \x20 FD Bytes Written:       {} ({}B)\n  SD Bytes Written:       {} ({}B)\n",
         commas(outcome.files), commas(outcome.sd_files), commas(outcome.read_bytes), suffix(outcome.read_bytes),
         commas(outcome.bytes), suffix(outcome.bytes), commas(outcome.sd_bytes), suffix(outcome.sd_bytes));
+    // backup.cc:985-997: the share saved by compression, only when an
+    // Options block compresses; the algorithms follow the percentage.
+    let compress = if outcome.read_bytes == 0 || report.compress_algos.is_empty() {
+        "None".to_string()
+    } else {
+        let compression = 100.0 - 100.0 * (outcome.bytes as f64 / outcome.read_bytes as f64);
+        if compression < -1.0 && report.level == "Full" {
+            messages.push((MsgType::Info, "Compression inflated the full backup data by more than 1%. \
+                We suggest to use a different algorithm or to disable compression.\n".to_string()));
+        }
+        format!("{} %{}", fixed1(compression), report.compress_algos)
+    };
     let client_options = format!(
         "  Software Compression:   {}\n  VSS:                    {}\n  Encryption:             {}\n  Accurate:               {}\n",
-        "None", yes_no(outcome.vss), yes_no(outcome.encrypt), yes_no(report.accurate));
+        compress, yes_no(outcome.vss), yes_no(outcome.encrypt), yes_no(report.accurate));
     let daemon_status = format!(
         "  Non-fatal FD errors:    {}\n  SD Errors:              {}\n  FD termination status:  {}\n  SD termination status:  {}\n",
         outcome.errors, outcome.sd_errors, job_status_to_ascii(outcome.fd_status), job_status_to_ascii(outcome.sd_status));
@@ -771,6 +811,7 @@ mod tests {
             expected_files: None,
             selected: false,
             vf: None,
+            compress_algos: String::new(),
         }
     }
 
@@ -915,6 +956,44 @@ mod tests {
         assert!(version_text().starts_with(&format!("Version: {} ({}) ", version::FULL, version::DATE)));
         assert_eq!(since_text("2026-06-26 21:00:03"), ", since=2026-06-26 21:00:03");
         assert_eq!(upgraded_since("Incremental"), " (upgraded from Incremental)");
+    }
+
+    /// inc_conf.cc FindUsedCompressalgos: the first FS_options entry names
+    /// the letters, one name per compressing Options block.
+    #[test]
+    fn compress_algos_follow_find_used_compressalgos() {
+        let o = |v: &[&str]| used_compress_algos(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(o(&[]), "");
+        assert_eq!(o(&["MHAX"]), "");
+        assert_eq!(o(&["Z6MHAX"]), " (gzip)");
+        assert_eq!(o(&["Z9M", "Zf4", "SZffe"]), " (gzip9,lz4,lzfast)");
+        assert_eq!(o(&["ZfhZo"]), " (lz4hc,lzo)");
+    }
+
+    /// backup.cc:985-997 with WinD-Test 1816 (FileSet WinD, GZIP): 122.4 GB
+    /// read, 28.8 GB written; Bareos prints the saved share and the
+    /// algorithm, odir printed "None" before.
+    #[test]
+    fn backup_summary_shows_the_compression() {
+        let mut report = JobReport { kind: ReportKind::Backup, level: "Full".into(), start_time: 1000,
+            compress_algos: " (gzip)".into(), ..Default::default() };
+        let mut outcome = JobOutcome { job_id: 1816, status: 'T', end_time: 1001, files: 403_209,
+            bytes: 28_795_068_340, read_bytes: 122_425_921_603, fd_status: 'T', sd_status: 'T', ..Default::default() };
+        let facts = CatalogFacts { uname: Ok("u".into()), fs_create_time: String::new(), volume_names: Ok(String::new()), last_vol_bytes: Ok(0) };
+        let text = |m: &Vec<JobMsg>| m.last().unwrap().1.clone();
+        let m = backup_summary("PDC-dir", &report, &outcome, &facts);
+        assert_eq!(m.len(), 1);
+        assert!(text(&m).contains(&format!("  Software Compression:   76{}5 % (gzip)\n", radix())), "{}", text(&m));
+        // inflated by more than 1 % in a full backup: the hint first
+        outcome.bytes = 1_100;
+        outcome.read_bytes = 1_000;
+        let m = backup_summary("PDC-dir", &report, &outcome, &facts);
+        assert_eq!(m[0], (MsgType::Info, "Compression inflated the full backup data by more than 1%. We suggest \
+            to use a different algorithm or to disable compression.\n".to_string()));
+        assert!(text(&m).contains(&format!("  Software Compression:   -10{}0 % (gzip)\n", radix())), "{}", text(&m));
+        // no compressing Options block, or nothing read: "None"
+        report.compress_algos.clear();
+        assert!(text(&backup_summary("PDC-dir", &report, &outcome, &facts)).contains("  Software Compression:   None\n"));
     }
 
     #[test]
