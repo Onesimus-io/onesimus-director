@@ -73,7 +73,7 @@ Jedes Tool prüft zuerst seine Parameter und baut daraus die Konsolenzeile. Dann
 
 `null` als Wert entfernt alle Zeilen der Direktive (`{"Description": null}`). Eine Liste ersetzt alle Zeilen einer mehrfachen Direktive; Zeilen, deren Wert bleibt, bleiben unverändert stehen (samt Kommentar), wegfallende werden entfernt und neue nach der vorangehenden behaltenen Zeile eingefügt.
 
-Direktiven eines verschachtelten Blocks ändert `block` mit dem Pfad des Blocks: `Include`, `Include[2]` (der zweite von mehreren), `Exclude`, `Include/Options`, `RunScript`. Blöcke innerhalb des genannten bleiben unberührt. Beispiel – die `File`-Zeilen eines FileSets ohne doppelt gesicherte Unterverzeichnisse:
+Direktiven eines verschachtelten Blocks ändert `block` mit dem Pfad des Blocks: `Include`, `Include[2]` (der zweite von mehreren), `Exclude`, `Include/Options`, `RunScript`. Blöcke innerhalb des genannten bleiben unberührt. Fehlt ein Block des Pfads, legt das Werkzeug ihn leer an (vor der schließenden Klammer seines Elternblocks; nur `Include`, `Exclude`, `Options`, `RunScript`, nummeriert nur als `[1]`; C-106): So bekommt ein FileSet aus `configure_add`, das kein `Include` hat, seine `File`-Zeilen in einem Aufruf. Das Ergebnis nennt den angelegten Block zuerst (`Include { }: (added) (created)`). Beispiel – die `File`-Zeilen eines FileSets ohne doppelt gesicherte Unterverzeichnisse:
 
 ```json
 { "resource": "fileset", "name": "Samba4-fs", "block": "Include",

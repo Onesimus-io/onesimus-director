@@ -38,7 +38,8 @@ fn run_with(path: &std::path::Path, pause: std::time::Duration) -> (String, i32)
         Err(error) => return (config_error("lib/parse_conf.cc", &error.to_string(), None), EXIT_CONFIG_ERROR),
     };
     // The parser prints deprecated keywords while it reads the files, before any error.
-    let notes: String = deprecated_notes(&config.raw).iter().map(|n| format!(" * {n}\n")).collect();
+    let notes: String = deprecated_notes(&config.raw).into_iter().chain(empty_fileset_notes(&config.raw))
+        .map(|n| format!(" * {n}\n")).collect();
     if let Err(diags) = crate::config_check::check(&config.raw, &base) {
         let (text, code) = report(&config.raw, &diags, &base);
         return (format!("{notes}{text}"), code);
@@ -214,6 +215,16 @@ fn span(raw: &[ConfResource], index: usize, read: Reader) -> Option<Span> {
         }
     }
     Some(Span { source, lines, start, end: end? })
+}
+
+/// Onesimus (C-106): one note per FileSet that names nothing to back up
+/// (backup::fileset_is_empty); `-t` shows them as " * <text>", start and
+/// reload log them, reload also as a Director warning.
+pub fn empty_fileset_notes(raw: &[ConfResource]) -> Vec<String> {
+    raw.iter().filter(|r| r.norm_type() == "fileset" && crate::backup::fileset_is_empty(r))
+        .map(|r| format!("FileSet \"{}\" has no Include with a File or Plugin line: a backup of it saves nothing \
+            and ends with an error", r.name().unwrap_or_default()))
+        .collect()
 }
 
 /// "using deprecated keyword K on line L of file F" for every directive the
@@ -460,5 +471,20 @@ mod tests {
             database \"onesimus_config_test_nosuchdb\": "), "{out}");
         assert!(out.ends_with("odir ERROR TERMINATION\nPlease correct the configuration in ")
             || out.contains(")\n\nodir ERROR TERMINATION\n"), "{out}");
+    }
+
+    /// C-106: a FileSet without an Include with File or Plugin lines is
+    /// named in `-t` (" * …"), at start and at reload.
+    #[test]
+    fn empty_filesets_are_named() {
+        let raw = bareos_config::raw::parse_str("FileSet { Name = a }\n\
+            FileSet {\n  Name = b\n  Include {\n    Options {\n      Signature = MD5\n    }\n  }\n}\n\
+            FileSet {\n  Name = c\n  Include {\n    File = /etc\n  }\n}\n\
+            FileSet {\n  Name = d\n  Include {\n    Plugin = \"python3:module_name=x\"\n  }\n}\n\
+            FileSet {\n  Name = e\n  Exclude {\n    File = /tmp\n  }\n}\n", None).unwrap();
+        let notes = empty_fileset_notes(&raw);
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert!(notes[0].starts_with("FileSet \"a\" has no Include with a File or Plugin line"));
+        assert!(notes[1].starts_with("FileSet \"b\"") && notes[2].starts_with("FileSet \"e\""), "{notes:?}");
     }
 }

@@ -1120,6 +1120,14 @@ impl ConfigEditor {
                         outcome.name)],
                     _ => Vec::new(),
                 };
+                // C-106: a FileSet that names nothing to back up
+                if rtype == RType::FileSet && !matches!(op, Op::Delete)
+                    && let Ok(tree) = self.tree()
+                    && let Some(found) = tree.find(rtype, &outcome.name)
+                    && let Ok(parsed) = bareos_config::raw::parse_str(tree.text(&found), None)
+                    && parsed.first().is_some_and(crate::backup::fileset_is_empty) {
+                    outcome.followups.push(crate::backup::empty_fileset_text(&outcome.name).trim_end().to_string());
+                }
                 Ok(outcome)
             }
             Err(reason) => {

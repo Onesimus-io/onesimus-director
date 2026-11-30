@@ -420,7 +420,66 @@ pub fn apply(text: &str, edits: &[Edit]) -> Result<(String, Vec<Change>), String
 /// those of [`apply`] within the block: repeated directives (`File`) are
 /// replaced as a whole, a missing one is added before the block's closing
 /// brace, blocks inside it stay untouched.
+///
+/// A block of the path that does not exist yet is created (empty, before
+/// the closing brace of its parent, e.g. the `Include` of a FileSet that
+/// `configure add fileset` made without one); the report then names it
+/// first as `<path> { }` without old values. Only the blocks Bareos knows
+/// are created ([`CREATABLE_BLOCKS`]); a numbered segment only as the first
+/// of its key (`Include[1]`), a key the parent has several blocks of is
+/// never guessed.
 pub fn apply_in(text: &str, block: &str, edits: &[Edit]) -> Result<(String, Vec<Change>), String> {
+    let (text, created) = ensure_blocks(text, block)?;
+    let (out, mut report) = apply_in_existing(&text, block, edits)?;
+    let mut all: Vec<Change> = created.into_iter()
+        .map(|label| Change { directive: format!("{label} {{ }}"), old: Vec::new(), new: vec!["(created)".into()] }).collect();
+    all.append(&mut report);
+    Ok((out, all))
+}
+
+/// Nested blocks of the Director's resources that [`apply_in`] creates when
+/// missing (FileSet `Include`/`Exclude` and their `Options`, Job `RunScript`).
+const CREATABLE_BLOCKS: [&str; 4] = ["include", "exclude", "options", "runscript"];
+
+/// The blocks of `spec` that are missing, created from the top down
+/// ([`apply_in`]); the new text and the labels of the created blocks.
+fn ensure_blocks(text: &str, spec: &str) -> Result<(String, Vec<String>), String> {
+    let mut text = text.to_string();
+    let mut created = Vec::new();
+    let segments: Vec<&str> = spec.split('/').map(str::trim).filter(|s| !s.is_empty()).collect();
+    for n in 1..=segments.len() {
+        let scanned = scan(&text)?;
+        let Err(error) = find_block(&scanned, &segments[..n].join("/")) else { continue };
+        let segment = segments[n - 1];
+        let (key, number) = match segment.strip_suffix(']').and_then(|s| s.split_once('[')) {
+            Some((key, number)) => (key.trim(), Some(number.trim())),
+            None => (segment, None),
+        };
+        // only a block the parent has none of, as its first, and only one
+        // Bareos knows (a mistyped path is an error, not a new block)
+        if !error.ends_with(&format!("has no block '{key}'")) || number.is_some_and(|n| n != "1")
+            || !CREATABLE_BLOCKS.contains(&norm_key(key).as_str()) {
+            return Err(error);
+        }
+        let parent = if n == 1 { 0 } else { find_block(&scanned, &segments[..n - 1].join("/"))? };
+        let this = &scanned.blocks[parent];
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let indent = this.stmts.iter().rev().filter(|s| alone_on_line(&text, s))
+            .map(|s| indentation(&text, s.key_start).to_string()).find(|i| !i.is_empty())
+            .unwrap_or_else(|| format!("{}  ", if parent == 0 { "" } else { indentation(&text, this.key_start) }));
+        let start = line_start(&text, this.close);
+        if !text[start..this.close].trim().is_empty() {
+            return Err(format!("block '{}' cannot be added: the closing brace of {} is not on a line of its own",
+                key, if parent == 0 { "the resource".to_string() } else { format!("block '{}'", this.label) }));
+        }
+        text.insert_str(start, &format!("{indent}{key} {{{eol}{indent}}}{eol}"));
+        created.push(segments[..n].join("/"));
+    }
+    Ok((text, created))
+}
+
+/// [`apply_in`] once every block of the path exists.
+fn apply_in_existing(text: &str, block: &str, edits: &[Edit]) -> Result<(String, Vec<Change>), String> {
     let scan = scan(text)?;
     let target = find_block(&scan, block)?;
     let this = &scan.blocks[target];
@@ -801,8 +860,34 @@ mod tests {
         assert!(err("Include[3]").contains("has 2 block(s) 'Include', not 3"));
         assert!(err("Include[0]").contains("1 or more"));
         assert!(err("Include[x]").contains("1 or more"));
-        assert!(err("RunScript").contains("the resource has no block 'RunScript'"));
-        assert!(err("Include[2]/Options").contains("block 'Include[2]' has no block 'Options'"), "{}", err("Include[2]/Options"));
+        assert!(err("Include[2]/Exclude[2]").contains("block 'Include[2]' has no block 'Exclude'"), "{}", err("Include[2]/Exclude[2]"));
+    }
+
+    /// A missing block of the path is created (the FileSet that `configure
+    /// add fileset` makes has no Include, production 29.11.2026).
+    #[test]
+    fn missing_blocks_are_created() {
+        let empty = "FileSet {\n  Name = \"repos\"\n}\n";
+        let (out, report) = apply_in(empty, "Include", &ed(&[("File", &["/srv/git", "/etc/gitea"])])).unwrap();
+        assert_eq!(out, "FileSet {\n  Name = \"repos\"\n  Include {\n    File = /srv/git\n    File = /etc/gitea\n  }\n}\n");
+        assert_eq!(report[0].directive, "Include { }");
+        assert_eq!(report[1].new, ["/srv/git", "/etc/gitea"]);
+        // two levels at once, then a block inside an existing one
+        let (out, _) = apply_in(empty, "Include/Options", &ed(&[("Signature", &["MD5"])])).unwrap();
+        assert_eq!(out, "FileSet {\n  Name = \"repos\"\n  Include {\n    Options {\n      Signature = MD5\n    }\n  }\n}\n");
+        let (again, report) = apply_in(&out, "Include", &ed(&[("File", &["/srv/git"])])).unwrap();
+        assert_eq!(again, "FileSet {\n  Name = \"repos\"\n  Include {\n    Options {\n      Signature = MD5\n    }\n    File = /srv/git\n  }\n}\n");
+        assert_eq!(report.len(), 1, "nothing created: {report:?}");
+        // Include[1] is the first; Include[2] of a FileSet without one is not guessed
+        assert!(apply_in(empty, "Include[1]", &ed(&[("File", &["/x"])])).is_ok());
+        assert!(apply_in(empty, "Include[2]", &ed(&[("File", &["/x"])])).is_err());
+        // a block name Bareos does not know is not created
+        assert!(apply_in(empty, "Includ", &ed(&[("File", &["/x"])])).unwrap_err().contains("has no block 'Includ'"));
+        // one-line resource: no place for a block
+        assert!(apply_in("FileSet { Name = x }\n", "Include", &ed(&[("File", &["/x"])])).unwrap_err().contains("line of its own"));
+        // a block of a FileSet with two Include blocks below Include[2]
+        let (out, _) = apply_in(FS, "Include[2]/Options", &ed(&[("Signature", &["MD5"])])).unwrap();
+        assert!(out.contains("Options {"), "{out}");
     }
 
     #[test]

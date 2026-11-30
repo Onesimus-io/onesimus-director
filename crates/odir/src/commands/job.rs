@@ -1855,6 +1855,7 @@ fn run_selected(
             && crate::commands::defaults::bool_directive(&client_dirs, "tlsrequire", true),
         fd_connect_timeout: director_time("fdconnecttimeout", 180),
         sd_connect_timeout: director_time("sdconnecttimeout", 1800),
+        empty_fileset: crate::backup::fileset_is_empty(fileset_raw).then(|| crate::backup::empty_fileset_text(fileset_name)),
     };
 
     let params = JobParams {

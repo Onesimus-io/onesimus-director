@@ -110,6 +110,22 @@ pub(crate) fn fileset_md5(res: &ConfResource) -> Option<String> {
     Some(bareos_bnet::cram_md5::bareos_bin_to_base64(&md5.finalize(), false))
 }
 
+/// Onesimus (C-106): the FileSet names nothing to back up, no Include block
+/// has a `File` or `Plugin` line (a FileSet from `configure add fileset`, or
+/// one without Include). bareos-dir runs such a backup to "Backup OK" with
+/// 0 files and only "FileSet MD5 digest not found."; odir ends it with an
+/// error ([`empty_fileset_text`]) and warns at reload and on configuration
+/// changes.
+pub(crate) fn fileset_is_empty(res: &ConfResource) -> bool {
+    !res.directives.iter().filter(|d| d.norm_key() == "include").filter_map(|d| d.block.as_ref())
+        .any(|body| body.iter().any(|d| matches!(d.norm_key().as_str(), "file" | "plugin") && !d.values().is_empty()))
+}
+
+/// The message about an empty FileSet ([`fileset_is_empty`]).
+pub(crate) fn empty_fileset_text(name: &str) -> String {
+    format!("FileSet \"{name}\" has no Include with a File or Plugin line: nothing to back up.\n")
+}
+
 /// FileSetId and CreateTime of the job's FileSet record.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FilesetRecord {

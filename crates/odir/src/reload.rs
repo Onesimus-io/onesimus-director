@@ -136,6 +136,11 @@ fn reload_config(config_path: &std::path::Path, shared_config: &SharedConfig) ->
     for note in crate::config_test::deprecated_notes(&new_config.raw) {
         warn!("{note}");
     }
+    // C-106: an empty FileSet is worth a Director warning, not only a log line
+    for note in crate::config_test::empty_fileset_notes(&new_config.raw) {
+        warn!("{note}");
+        crate::audit::daemon_message(&new_config, crate::message_bus::MsgType::Warning, &format!("{note}\n"));
+    }
     if let Ok(old) = shared_config.read() {
         for note in crate::commands::estimate::overlay_exclude_drift(&old, &new_config) {
             warn!("{note}");

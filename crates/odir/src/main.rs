@@ -348,7 +348,7 @@ fn main() {
         std::process::exit(config_test::EXIT_CONFIG_ERROR)
     };
 
-    for note in config_test::deprecated_notes(&config.raw) {
+    for note in config_test::deprecated_notes(&config.raw).into_iter().chain(config_test::empty_fileset_notes(&config.raw)) {
         warn!("{note}");
     }
 

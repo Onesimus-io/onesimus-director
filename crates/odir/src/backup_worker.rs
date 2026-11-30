@@ -43,6 +43,10 @@ pub struct BackupSession {
     /// SendPluginOptions(): "pluginoptions …" lines (S-23).
     #[serde(default)]
     pub plugin_options: Vec<String>,
+    /// The FileSet names nothing to back up: the error text
+    /// (backup::empty_fileset_text, C-106); the job ends with JS_ErrorTerminated.
+    #[serde(default)]
+    pub empty_fileset: Option<String>,
     /// SendPreviousRestoreObjects(): header, name and object messages (S-23).
     #[serde(default)]
     pub restore_objects: Vec<Vec<u8>>,
@@ -382,6 +386,13 @@ pub fn run(params: &JobParams, session: &BackupSession, pipes: &mut WorkerPipes)
         return finish(job_id, session, before.status as u8, 0, 0, before.errors as i32, (0, 0), None);
     }
     jmsg(job_id, M_INFO, crate::job_messages::start_backup_text(job_id, &params.unique_job));
+    // Onesimus (C-106): a FileSet without anything to back up is an error,
+    // not "Backup OK" with 0 files as in bareos-dir.
+    if let Some(text) = &session.empty_fileset {
+        jmsg(job_id, M_ERROR, text.clone());
+        set_status(b'E');
+        return finish(job_id, session, b'E', 0, 0, JOB_ERRORS.load(Ordering::SeqCst) as i32, (0, 0), None);
+    }
 
     // jcr->setJobStatus(JS_Running); UpdateJobStartRecord().
     let start = now();

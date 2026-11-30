@@ -752,6 +752,16 @@ fn configure_add(ast: &CommandAst, ctx: &ExecContext, layout: Option<&Layout>) -
                 crate::config_edit::log_change(&cfg, &crate::config_edit::change_line(&console, "create", table.name, name,
                     "", &sha, &path.display().to_string()));
             }
+            // C-106: `configure add fileset` cannot create an Include block
+            let empty = cfg.raw.iter().rev().find(|r| r.norm_type() == "fileset"
+                && ast.arguments.iter().skip(1).any(|a| a.key.eq_ignore_ascii_case("name") && a.value.as_deref() == r.name()))
+                .filter(|_| type_key.eq_ignore_ascii_case("fileset"))
+                .filter(|r| crate::backup::fileset_is_empty(r))
+                .and_then(|r| r.name().map(crate::backup::empty_fileset_text));
+            let text = match empty {
+                Some(warning) => format!("{text}Warning: {warning}"),
+                None => text,
+            };
             CommandResult::ok(text).with_json(json!({ "configure": json }))
         }
         Err(errors) if started => CommandResult::error(errors).with_json(json!({ "configure": {} })),
