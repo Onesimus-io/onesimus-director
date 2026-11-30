@@ -203,6 +203,7 @@ impl DirectorApiImpl {
         if self.auth.allowed(session_id, crate::acl::Kind::Command, command) {
             Ok(())
         } else {
+            self.audit_refused(session_id, command);
             Err(Status::permission_denied(format!("command \"{command}\" not allowed")))
         }
     }

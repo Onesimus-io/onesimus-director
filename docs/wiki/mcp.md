@@ -38,6 +38,19 @@ Console { Name = bconsole;     Password = "…" }
 Console { Name = bconsole-mcp; Password = "…" }   # eigenes Passwort
 ```
 
+### Protokoll: was der Director vom Assistenten festhält
+
+Jede Zeile nennt die Console. Die des Assistenten endet immer auf `-mcp`, die eines Menschen nicht; daran trennt sich im Protokoll „Mensch“ von „KI“. Geprüft mit `onesimus-rig/tests/assistant_audit.rs` (`oconsole --mcp --grpc` gegen odir, 30.11.2026).
+
+1. **Konfigurationsänderungen**, immer (ohne weitere Einstellung): `configure add/update/delete`, `.config` und das Konfigurations-CRUD über gRPC schreiben nach jeder Änderung eine Director-Meldung (Typ `info`, an die Messages-Ressource des Directors) und eine Zeile ins Journal von odir:
+   `Console [admin-mcp] config update Job "VBackup": old sha256 e7c9…, new sha256 12da…, file /etc/bareos/bareos-dir.d/job/VBackup.conf`
+   Scheitert das Neuladen, folgt `- reload failed (…), previous state restored and reloaded` (`config_edit::ConfigEditor::commit`).
+2. **Befehle und Ablehnungen**, mit `Auditing = yes` in der Director-Ressource: Meldungen vom Typ `audit` wie in Bareos (`ua_audit.cc`), über BNET und über gRPC (C-105, 30.11.2026; das Release 0.2.0 schreibt sie nur über BNET):
+   `Console [admin-mcp] from [192.0.2.5] cmdline list jobs limit=5`
+   `Console [admin-mcp] from [192.0.2.5], Audit acl failure for Command run`
+   Protokolliert werden die Befehle mit `audit_event` wie in Bareos (`configure`, `run`, `restore`, `delete`, `purge`, `cancel`, `label`, `list`, `show`, `status`, `.bvfs_*` …; Liste `audit::AUDIT_EVENT_COMMANDS`), `Audit Events = …` grenzt ein. Ziel ist eine Messages-Ressource mit dem Typ `audit`, z. B. `append = "/var/log/bareos/audit.log" = audit` in der Messages-Ressource des Directors.
+3. **oconsole** schreibt jede MCP-Anfrage und -Antwort ungefiltert als JSON-Zeile auf seine Standardfehlerausgabe (`MCP {"mcp":"stdio","access":1,"direction":"request",…}`, `mcp_mirror.rs`); wo sie landet, entscheidet, wer oconsole startet (das Protokoll des Assistenten; beim HTTP-Server als Dienst das Journal). Ungefiltert heißt: auch Passwörter, die der Assistent in einer Konfigurationsänderung schickt.
+
 ### Weg zum Director
 
 Jedes Tool prüft zuerst seine Parameter und baut daraus die Konsolenzeile. Dann:

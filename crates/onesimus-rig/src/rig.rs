@@ -49,6 +49,10 @@ pub struct RigOptions {
     /// `Auditing = yes` in the Director; audit messages go to
     /// `dir-work/audit.log` ([`Rig::daemon_log`] with `audit`).
     pub auditing: bool,
+    /// odir offers its gRPC API on port base + 7 (certificate
+    /// [`crate::config::DIR_GRPC_CERT`] in `dir-work`), e.g. for
+    /// `oconsole --grpc`; otherwise it runs with `--disable-grpc`.
+    pub dir_grpc: bool,
     /// The Storage Daemon to start; takes precedence over `ONESIMUS_RIG_SD`
     /// (e.g. `target/debug/osd` in `tests/osd.rs`). `None`: the variable or
     /// `/usr/sbin/bareos-sd`.
@@ -111,6 +115,7 @@ impl RigOptions {
             start_fd: true,
             extra_director: Vec::new(),
             auditing: false,
+            dir_grpc: false,
             sd: None,
             passive_client: false,
             fd_grpc: Grpc::Off,
@@ -437,15 +442,18 @@ impl Rig {
             // open after the fork, or its log lines go into its pipe to the Director
             None => {
                 let log_file = self.layout.root.join("odir.log").display().to_string();
-                Daemon::spawn(
-                    "odir",
-                    &self.programs.odir,
-                    &["-f", "--disable-grpc", "-c", &dir_conf, "--overlay", &onesimus_conf, "-d", &debug, "--log-file", &log_file],
-                    &self.layout.root.join("dir.log"),
-                )?
+                let grpc_port = self.ports.dir_grpc.to_string();
+                let grpc: &[&str] = if self.options.dir_grpc { &["--grpc-port", &grpc_port] } else { &["--disable-grpc"] };
+                let mut args = vec!["-f"];
+                args.extend_from_slice(grpc);
+                args.extend(["-c", &dir_conf, "--overlay", &onesimus_conf, "-d", &debug, "--log-file", &log_file]);
+                Daemon::spawn("odir", &self.programs.odir, &args, &self.layout.root.join("dir.log"))?
             }
         };
-        let started = wait_port(&mut dir, local(self.ports.dir), Duration::from_secs(30));
+        let mut started = wait_port(&mut dir, local(self.ports.dir), Duration::from_secs(30));
+        if started.is_ok() && self.options.dir_grpc && self.options.dir_program.is_none() {
+            started = wait_port(&mut dir, local(self.ports.dir_grpc), Duration::from_secs(30));
+        }
         self.daemons.push(dir);
         started
     }

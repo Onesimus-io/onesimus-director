@@ -69,7 +69,10 @@ fn who(ctx: &ExecContext) -> (String, String) {
         .and_then(|manager| manager.authenticated_console(ctx.session_id))
         .filter(|name| name != "*UserAgent*")
         .unwrap_or_else(|| "default".into());
-    (console, peer_host())
+    // a gRPC session knows its client address; a BNET session's thread does
+    let host = ctx.session_mgr.as_ref().and_then(|manager| manager.peer(ctx.session_id))
+        .unwrap_or_else(peer_host);
+    (console, host)
 }
 
 fn with_config(ctx: &ExecContext, f: impl FnOnce(&DirectorConfig)) {
@@ -414,6 +417,49 @@ Console {{ Name = limited; Password = pw; CommandACL = list, show; CatalogACL = 
             "audit-dir: Console [default] from [127.0.0.1] cmdline show pools",
         ]);
         assert!(!dir.join("all.log").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A command over gRPC (ExecuteCommand, typed RPCs: the MCP of oconsole)
+    /// is audited where it is dispatched, with the console and the client
+    /// address of its login; a BNET line is audited by its session
+    /// (session.rs), not a second time in dispatch.
+    #[test]
+    fn grpc_commands_are_audited_with_console_and_client_address() {
+        use crate::command_ast::{Argument, CommandAst, CommandSource};
+        let dir = std::env::temp_dir().join(format!("onesimus-audit-grpc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = DirectorConfig::from_str(&format!(r#"
+Director {{ Name = audit-dir; Password = secret; Messages = Daemon; Auditing = yes }}
+Messages {{ Name = Daemon; append = "{0}/audit.log" = audit }}
+Console {{ Name = admin-mcp; Password = pw; CommandACL = show; JobACL = *all* }}
+"#, dir.display())).unwrap();
+        let manager = Arc::new(crate::session_manager::SessionManager::new(Arc::new(
+            crate::message_bus::MessageBus::new(16))));
+        let id = manager.create_session("admin-mcp");
+        manager.authenticate_session(id);
+        manager.set_peer(id, "192.0.2.7".into());
+        // the thread's BNET address does not apply to a gRPC session
+        set_peer_host("127.0.0.1".into());
+        let ctx = ExecContext { session_id: id, config: Some(Arc::new(RwLock::new(config))), session_mgr: Some(manager),
+            catalog: None, api_mode: crate::command_executor::ApiMode::Json, bus_rx: None, job_manager: None };
+        let ast = |name: &str, args: &[&str], raw: &str, source: CommandSource| CommandAst {
+            command_name: name.into(),
+            arguments: args.iter().map(|a| Argument { key: (*a).into(), value: None }).collect(),
+            raw_line: raw.into(), source, ..Default::default() };
+        // typed RPC: the line is built from the arguments
+        crate::command_executor::dispatch(&ast("show", &["jobs"], "", CommandSource::Grpc), &ctx);
+        // ExecuteCommand with a whole line
+        crate::command_executor::dispatch(&ast("show", &["pools"], "show pools", CommandSource::Grpc), &ctx);
+        // refused by the Command ACL: an ACL failure, no command line
+        crate::command_executor::dispatch(&ast("run", &["job=x"], "run job=x", CommandSource::Grpc), &ctx);
+        // a BNET line is audited by its session, not here
+        crate::command_executor::dispatch(&ast("show", &["clients"], "show clients", CommandSource::Cli), &ctx);
+        assert_eq!(lines(&dir.join("audit.log")), [
+            "audit-dir: Console [admin-mcp] from [192.0.2.7] cmdline show jobs",
+            "audit-dir: Console [admin-mcp] from [192.0.2.7] cmdline show pools",
+            "audit-dir: Console [admin-mcp] from [192.0.2.7], Audit acl failure for Command run",
+        ]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -380,6 +380,16 @@ pub fn result_object(spec: &ReadRpc, text_mode: bool, result: &CommandResult) ->
 }
 
 impl DirectorApiImpl {
+    /// Do_a_command: a command the console's Command ACL refuses is an
+    /// audited ACL failure (with `Auditing = yes`), also when a typed RPC
+    /// refuses it before it reaches the command queue.
+    pub(super) fn audit_refused(&self, session_id: u64, command: &str) {
+        if let Some(exec) = &self.exec {
+            crate::audit::acl_failure(&exec.context(session_id, crate::command_executor::ApiMode::Json),
+                crate::acl::Kind::Command, command);
+        }
+    }
+
     async fn call<Q: Message, R: Message + Default>(&self, request: Request<Q>, name: &str) -> Result<Response<R>, Status> {
         let session_id = self.auth.check_session(request.metadata())?;
         let spec = find_rpc(name).ok_or_else(|| Status::unimplemented(name.to_string()))?;
@@ -392,6 +402,7 @@ impl DirectorApiImpl {
         let text_mode = spec.text_mode(&fields);
         let mut ast = spec.command(&fields);
         if !self.auth.allowed(session_id, crate::acl::Kind::Command, &ast.command_name) {
+            self.audit_refused(session_id, &ast.command_name);
             return Err(Status::permission_denied(format!("command \"{}\" not allowed", ast.command_name)));
         }
         ast.session_id = session_id.to_string();

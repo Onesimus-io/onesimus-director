@@ -125,6 +125,7 @@ werden zwei Hardlinks als zwei Dateien gesichert und wiederhergestellt.
 | `start_fd` | `true` | `false`: kein eigener ofd (Client `vfd`), der FD-Port wird nicht geprüft |
 | `extra_director` | leer | zusätzliche oder ersetzende Director-Ressourcen als (relativer Pfad, Text), z. B. `client/x.conf`, `fileset/X.conf`, `job/X.conf` |
 | `auditing` | `false` | `Auditing = yes` im Director, Audit-Meldungen nach `dir-work/audit.log` (`Rig::daemon_log("audit")`) |
+| `dir_grpc` | `false` | odir mit gRPC auf Port Basis + 7 statt `--disable-grpc`; Zertifikat `dir-work/onesimus-grpc.crt` (`config::DIR_GRPC_CERT`), z. B. für `oconsole --grpc` (`tests/assistant_audit.rs`) |
 
 Dazu `Cluster::dump()` (ganzer Katalog als `pg_dump --data-only`, für
 Lecktests) und `Rig::daemon_log("job")` (`dir-work/job.log`).

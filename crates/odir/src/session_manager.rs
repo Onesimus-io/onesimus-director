@@ -41,6 +41,10 @@ pub struct SessionInfo {
     /// `.grpc on` (Onesimus extension): format name and JSON compact flag
     /// while the session runs in gRPC mode.
     pub grpc: Option<(&'static str, bool)>,
+    /// Address of the client of a gRPC session (the login's peer), for the
+    /// audit lines; BNET sessions use the address of their connection
+    /// thread (audit::set_peer_host).
+    pub peer: Option<String>,
 }
 
 /// Per-session catalog selection, like the C++ UaContext fields `catalog`,
@@ -109,8 +113,21 @@ impl SessionManager {
             user_notified_msg_pending: false,
             connected_at: now_unix(),
             grpc: None,
+            peer: None,
         });
         id
+    }
+
+    /// Remember the client address of session `id` (gRPC login).
+    pub fn set_peer(&self, id: u64, peer: String) {
+        if let Some(mut session) = self.sessions.get_mut(&id) {
+            session.peer = Some(peer);
+        }
+    }
+
+    /// The client address of session `id`, when its login knew it.
+    pub fn peer(&self, id: u64) -> Option<String> {
+        self.sessions.get(&id).and_then(|session| session.peer.clone())
     }
 
     /// Access the catalog state of a console session.

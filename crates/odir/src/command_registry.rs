@@ -242,6 +242,13 @@ pub fn dispatch_registry(registry: &[CommandDef], ast: &CommandAst, ctx: &ExecCo
         // ua_cmds.cc Do_a_command(): ErrorMsg("%s: is an invalid command.\n", argk[0])
         return CommandResult::error(format!("{}: is an invalid command.\n", ast.command_name));
     };
+    // A BNET console line is audited by its session (session.rs, before the
+    // command runs); a gRPC command (ExecuteCommand, typed DirectorApi RPCs,
+    // e.g. the MCP of oconsole) here, with its console and client address.
+    if ast.source == crate::command_ast::CommandSource::Grpc {
+        let line = if ast.raw_line.is_empty() { crate::grpc::api::console_line(ast) } else { ast.raw_line.clone() };
+        crate::audit::command(ctx, name, &ast.command_name, &line);
+    }
     let mut resolved = ast.clone();
     resolved.command_name = name.to_string();
     // ua_output.cc gui_cmd: `jcr->gui` changes the catalog list format.

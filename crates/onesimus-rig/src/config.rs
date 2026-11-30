@@ -46,13 +46,16 @@ pub struct Ports {
     pub sd_grpc: u16,
     /// Port of the second SD, the writing side of a Copy ([`crate::RigOptions::copy_target`]).
     pub copy_sd: u16,
+    /// gRPC port of the Director (odir `--grpc-port`), used with [`crate::RigOptions::dir_grpc`].
+    pub dir_grpc: u16,
 }
 
 impl Ports {
     /// Six consecutive ports from `base`: Director, FD, SD, catalog, FD
     /// gRPC, SD gRPC (the tests space their bases by 10).
     pub fn from_base(base: u16) -> Ports {
-        Ports { dir: base, fd: base + 1, sd: base + 2, pg: base + 3, fd_grpc: base + 4, sd_grpc: base + 5, copy_sd: base + 6 }
+        Ports { dir: base, fd: base + 1, sd: base + 2, pg: base + 3, fd_grpc: base + 4, sd_grpc: base + 5, copy_sd: base + 6,
+                dir_grpc: base + 7 }
     }
 }
 
@@ -82,6 +85,10 @@ impl Grpc {
         self != Grpc::On
     }
 }
+
+/// File name of odir's generated gRPC certificate in its working directory
+/// ([`crate::RigOptions::dir_grpc`]).
+pub const DIR_GRPC_CERT: &str = "onesimus-grpc.crt";
 
 /// File name of ofd's generated gRPC certificate in its working directory.
 pub const FD_GRPC_CERT: &str = "onesimus-fd-grpc.crt";

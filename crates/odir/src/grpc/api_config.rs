@@ -148,6 +148,7 @@ impl DirectorApiImpl {
     fn caller<Q>(&self, request: &Request<Q>, rtype: RType) -> Result<Caller, Status> {
         let (console, id) = self.auth.identity(request.metadata())?;
         if !self.auth.allowed(id, crate::acl::Kind::Command, "configure") {
+            self.audit_refused(id, "configure");
             return Err(Status::permission_denied("command \"configure\" not allowed"));
         }
         let auth = self.auth.clone();

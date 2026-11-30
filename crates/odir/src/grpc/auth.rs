@@ -152,6 +152,9 @@ impl AuthState {
             else { self.session_mgr.remove_session(s.session_id); false }
         });
         let session_id=self.session_mgr.create_session(&console);
+        if let Some(address) = address {
+            self.session_mgr.set_peer(session_id, address.to_string());
+        }
         self.session_mgr.authenticate_session_with_ttl(session_id,SESSION_IDLE_TTL);
         sessions.insert(token.clone(), Session { console_name: console, session_id, last_used: Instant::now() });
         Ok(token)
@@ -638,7 +641,12 @@ mod tests {
         clock.advance(BASE_DELAY);
         assert!(attempt("adminpass").is_ok());
         assert_eq!(attempt("wrong"), Err(LoginError::Failed("authentication failed".into())), "counter was reset");
-        assert!(attempt("adminpass").is_ok());
+        // the session keeps the client address for the audit lines (audit::who)
+        let token = attempt("adminpass").unwrap();
+        let mut md = MetadataMap::new();
+        md.insert(SESSION_HEADER, MetadataValue::try_from(token.as_str()).unwrap());
+        let id = st.check_session(&md).unwrap();
+        assert_eq!(base.session_mgr.peer(id).as_deref(), Some("192.0.2.7"));
     }
 
     /// An expired or foreign challenge is no password guess and not counted.
