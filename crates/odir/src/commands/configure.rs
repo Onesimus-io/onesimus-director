@@ -741,8 +741,19 @@ fn configure_add(ast: &CommandAst, ctx: &ExecContext, layout: Option<&Layout>) -
     // valid and not the Director, so a later failure keeps "configure": {}.
     let type_key = ast.arguments[1].key.as_str();
     let started = table_by_name(type_key).filter(|t| t.items.is_some()).is_some_and(|t| t.rcode != "R_DIRECTOR");
-    match add_resource_by(&mut cfg, layout, &ast.arguments[1..], &super::config_crud::console_of(ctx)) {
-        Ok((text, json)) => CommandResult::ok(text).with_json(json!({ "configure": json })),
+    let console = super::config_crud::console_of(ctx);
+    match add_resource_by(&mut cfg, layout, &ast.arguments[1..], &console) {
+        Ok((text, json)) => {
+            // the same log line as a change through the editor (config_edit::change_line)
+            if let (Some(table), Some(name)) = (table_by_name(type_key),
+                ast.arguments.iter().skip(1).find(|a| a.key.eq_ignore_ascii_case("name")).and_then(|a| a.value.as_deref())) {
+                let path = layout.include_dir.join(table.name.to_ascii_lowercase()).join(format!("{name}.conf"));
+                let sha = std::fs::read_to_string(&path).map(|t| crate::config_edit::sha256_hex(&t)).unwrap_or_default();
+                crate::config_edit::log_change(&cfg, &crate::config_edit::change_line(&console, "create", table.name, name,
+                    "", &sha, &path.display().to_string()));
+            }
+            CommandResult::ok(text).with_json(json!({ "configure": json }))
+        }
         Err(errors) if started => CommandResult::error(errors).with_json(json!({ "configure": {} })),
         Err(errors) => CommandResult::error(errors),
     }
@@ -1088,6 +1099,11 @@ fn configure_update_overlay(ctx: &ExecContext, rtype: crate::config_edit::RType,
             None => std::fs::remove_file(&path),
         };
         return CommandResult::error(format!("configure update: the Director does not accept the change ({e}); {} restored\n", path.display()));
+    }
+    if let Some(cfg) = ctx.config.as_ref().and_then(|c| c.read().ok()) {
+        let old_sha = old.as_deref().map(crate::config_edit::sha256_hex).unwrap_or_default();
+        crate::config_edit::log_change(&cfg, &crate::config_edit::change_line(&super::config_crud::console_of(ctx), "update",
+            rtype.word(), name, &old_sha, &crate::config_edit::sha256_hex(&new), &path.display().to_string()));
     }
     CommandResult::ok(format!("{} '{name}' overlay updated: {summary} ({})\n", rtype.word(), path.display()))
 }

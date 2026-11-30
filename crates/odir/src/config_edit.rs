@@ -1093,8 +1093,8 @@ impl ConfigEditor {
         -> Result<Outcome, String> {
         change.apply(owner)?;
         let file = change.path().display().to_string();
-        let audit = |result: &str| format!("Console [{console}] config {} {} \"{}\": old sha256 {}, new sha256 {}, file {file}{result}",
-            op.word(), rtype.word(), outcome.name, empty_dash(&outcome.old_sha256), empty_dash(&outcome.sha256));
+        let audit = |result: &str| format!("{}{result}",
+            change_line(console, op.word(), rtype.word(), &outcome.name, &outcome.old_sha256, &outcome.sha256, &file));
         match (self.reload)() {
             Ok(()) => {
                 let line = audit("");
@@ -1152,6 +1152,21 @@ impl ConfigEditor {
             }
         }
     }
+}
+
+/// The log line of a configuration change (every path that changes a
+/// resource file: this editor, `configure add`, the overlay of `configure
+/// update`): console, operation, resource, old and new sha256, file.
+pub(crate) fn change_line(console: &str, op: &str, word: &str, name: &str, old_sha256: &str, new_sha256: &str, file: &str) -> String {
+    format!("Console [{console}] config {op} {word} \"{name}\": old sha256 {}, new sha256 {}, file {file}",
+        empty_dash(old_sha256), empty_dash(new_sha256))
+}
+
+/// Logs a configuration change written outside the editor like
+/// [`ConfigEditor::commit`] does: journal and a Director message (`info`).
+pub(crate) fn log_change(config: &crate::director_config::DirectorConfig, line: &str) {
+    tracing::info!("{line}");
+    crate::audit::daemon_message(config, crate::message_bus::MsgType::Info, &format!("{line}\n"));
 }
 
 fn empty_dash(s: &str) -> &str {

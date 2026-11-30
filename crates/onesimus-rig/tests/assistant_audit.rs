@@ -8,8 +8,10 @@
 //! - every audited command of the assistant is an audit line with its
 //!   console `admin-mcp` and its client address, also over gRPC;
 //! - a command its ACLs refuse is an audited ACL failure;
-//! - a configuration change is a Director message with the console, the
-//!   resource, old and new sha256 and the file, with or without auditing.
+//! - a configuration change (`configure update` through the editor,
+//!   `configure add` writing its file itself) is a Director message with the
+//!   console, the resource, old and new sha256 and the file, with or without
+//!   auditing.
 //!
 //! Start: `cargo test -p onesimus-rig --test assistant_audit -- --ignored --nocapture`
 
@@ -105,6 +107,8 @@ fn the_director_records_what_the_assistant_does() {
         serde_json::json!({"name": "run_job", "arguments": {"job": "VBackup"}}),
         serde_json::json!({"name": "configure_update", "arguments": {"resource": "job", "name": "VBackup",
             "directives": {"Description": "changed by the assistant"}}}),
+        serde_json::json!({"name": "configure_add", "arguments": {"resource": "client", "name": "assistant-fd",
+            "directives": {"Address": "192.0.2.9", "Password": "client-pw"}}}),
     ]);
     for reply in &replies {
         eprintln!("{reply}");
@@ -112,11 +116,12 @@ fn the_director_records_what_the_assistant_does() {
     assert_ne!(replies[0]["result"]["isError"], serde_json::json!(true), "list_jobs: {}", replies[0]);
     assert_eq!(replies[2]["result"]["isError"], serde_json::json!(true), "run_job must be refused: {}", replies[2]);
     assert_ne!(replies[3]["result"]["isError"], serde_json::json!(true), "configure_update: {}", replies[3]);
+    assert_ne!(replies[4]["result"]["isError"], serde_json::json!(true), "configure_add: {}", replies[4]);
 
     let audit = rig.daemon_log("audit");
     let daemon = std::fs::read_to_string(rig.layout.dir_work.join("daemon.log")).unwrap_or_default();
     eprintln!("audit.log:\n{audit}\ndaemon.log (config lines):");
-    for line in daemon.lines().filter(|l| l.contains("config update")) {
+    for line in daemon.lines().filter(|l| l.contains(" config ")) {
         eprintln!("{line}");
     }
     let has = |text: &str, needle: &str| text.lines().any(|l| l.contains(needle));
@@ -126,4 +131,8 @@ fn the_director_records_what_the_assistant_does() {
         "refused run not audited:\n{audit}");
     assert!(daemon.lines().any(|l| l.contains("Console [admin-mcp] config update Job \"VBackup\": old sha256 ")
         && l.contains("new sha256 ") && l.contains("VBackup.conf")), "configuration change not logged:\n{daemon}");
+    // `configure add` writes its file itself: the same line
+    assert!(daemon.lines().any(|l| l.contains("Console [admin-mcp] config create Client \"assistant-fd\": old sha256 -, new sha256 ")
+        && l.contains("assistant-fd.conf")), "configure add not logged:\n{daemon}");
+    assert!(has(&audit, "Console [admin-mcp] from [127.0.0.1] cmdline configure add client"), "configure add not audited:\n{audit}");
 }

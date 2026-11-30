@@ -42,7 +42,7 @@ Console { Name = bconsole-mcp; Password = "…" }   # eigenes Passwort
 
 Jede Zeile nennt die Console. Die des Assistenten endet immer auf `-mcp`, die eines Menschen nicht; daran trennt sich im Protokoll „Mensch“ von „KI“. Geprüft mit `onesimus-rig/tests/assistant_audit.rs` (`oconsole --mcp --grpc` gegen odir, 30.11.2026).
 
-1. **Konfigurationsänderungen**, immer (ohne weitere Einstellung): `configure add/update/delete`, `.config` und das Konfigurations-CRUD über gRPC schreiben nach jeder Änderung eine Director-Meldung (Typ `info`, an die Messages-Ressource des Directors) und eine Zeile ins Journal von odir:
+1. **Konfigurationsänderungen**, immer (ohne weitere Einstellung): `configure add/update/delete` (auch `overlay`), `.config` und das Konfigurations-CRUD über gRPC schreiben nach jeder Änderung eine Director-Meldung (Typ `info`, an die Messages-Ressource des Directors) und eine Zeile ins Journal von odir:
    `Console [admin-mcp] config update Job "VBackup": old sha256 e7c9…, new sha256 12da…, file /etc/bareos/bareos-dir.d/job/VBackup.conf`
    Scheitert das Neuladen, folgt `- reload failed (…), previous state restored and reloaded` (`config_edit::ConfigEditor::commit`).
 2. **Befehle und Ablehnungen**, mit `Auditing = yes` in der Director-Ressource: Meldungen vom Typ `audit` wie in Bareos (`ua_audit.cc`), über BNET und über gRPC (C-105, 30.11.2026; das Release 0.2.0 schreibt sie nur über BNET):
